@@ -25,22 +25,13 @@ OVERALL PROJECT STATUS ..................... 35/105 (33%)
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 3: SPECIALIST AGENTS ................... 0/12 (0%)
-  LLM client, state & tool registry ........ 0/3
-  Deterministic services ................... 0/3
-  Specialist agents ........................ 0/4
-  Testing & wrap-up ........................ 0/2
+DAY 2: DATA & FASTAPI ...................... 22/22 (100%)
+  Environment & repo setup ................. 5/5  ✅
+  Synthetic data & golden dataset .......... 10/10  ✅
+  API, auth & audit ........................ 6/6  ✅
+  Daily wrap-up ............................ 1/1  ✅
 
-  Remaining:
-    - 3.1 `LLMClient` interface + mock provider + chosen real provider
-    - 3.2 `InvestigationCase` state model (Pydantic)
-    - 3.3 Tool registry with schemas, per-agent allowlists, idempotency keys
-    - 3.4 Deterministic services: typology rules engine
-    - 3.5 Deterministic services: sanctions/PEP fuzzy screening
-    - 3.6 Deterministic services: NetworkX graph build + metrics (cycles, fan-in/out, paths to risk)
-    - 3.7 Agent 2: Transaction & Network Investigator (prompt + tools)
-    - 3.8 Agent 3: KYC & Screening (prompt + tools)
-    + 4 more (see CHECKLIST.md)
+  Remaining: none, Day 2 complete
   Overall project: 35/105 (33%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
