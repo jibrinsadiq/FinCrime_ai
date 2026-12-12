@@ -13,10 +13,10 @@ Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.p
 _Last generated: 2026-12-12 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 34/105 (32%)
+OVERALL PROJECT STATUS ..................... 35/105 (33%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
-  Day 2  Data & FastAPI .................... 21/22  ⏳ (PC tool check pending)
+  Day 2  Data & FastAPI .................... 22/22  ✅
   Day 3  Specialist Agents .................  0/12
   Day 4  Supervisor Orchestration ..........  0/9
   Day 5  Hybrid RAG ........................  0/12
@@ -25,14 +25,23 @@ OVERALL PROJECT STATUS ..................... 34/105 (32%)
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 2: DATA & FASTAPI ...................... 21/22 (95%)
-  Environment & repo setup ................. 4/5  ⏳ PC tool check pending
-  Synthetic data & golden dataset .......... 10/10  ✅
-  API, auth & audit ........................ 6/6  ✅
-  Daily wrap-up ............................ 1/1  ✅
+DAY 3: SPECIALIST AGENTS ................... 0/12 (0%)
+  LLM client, state & tool registry ........ 0/3
+  Deterministic services ................... 0/3
+  Specialist agents ........................ 0/4
+  Testing & wrap-up ........................ 0/2
 
-  Remaining: 2.1 Install Python 3.11+ (via uv), Git, Docker Desktop, VS Code on your PC
-  Overall project: 34/105 (32%)
+  Remaining:
+    - 3.1 `LLMClient` interface + mock provider + chosen real provider
+    - 3.2 `InvestigationCase` state model (Pydantic)
+    - 3.3 Tool registry with schemas, per-agent allowlists, idempotency keys
+    - 3.4 Deterministic services: typology rules engine
+    - 3.5 Deterministic services: sanctions/PEP fuzzy screening
+    - 3.6 Deterministic services: NetworkX graph build + metrics (cycles, fan-in/out, paths to risk)
+    - 3.7 Agent 2: Transaction & Network Investigator (prompt + tools)
+    - 3.8 Agent 3: KYC & Screening (prompt + tools)
+    + 4 more (see CHECKLIST.md)
+  Overall project: 35/105 (33%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -101,9 +110,10 @@ uv · `src/fincrime/` layout · SQLAlchemy 2.0 · small + full data sizes · UK-
 - [x] Hash-chained append-only audit log for allowed and denied access; `fincrime verify-audit`
 - [x] 27 tests passing on Python 3.11 and 3.13; ruff clean
 - [x] Code pushed to GitHub
+- [x] PC checked: Python 3.11.9 (+3.12.3), Git 2.45.1, uv 0.11.26, Docker 29.7.2 (installed, engine not running). Desktop folder is now a Git clone of the repo; `.env` ignored
 
 ### Remaining
-- [ ] 2.1 Check/install Python 3.11+ (uv), Git and Docker on Jibrin's PC and link the Desktop folder to the GitHub repo (waiting for Remote Control approval)
+- None. Day 2 complete.
 
 ### Blockers / Notes
 - `JWT_SECRET` in `.env` is not used: tokens are RS256 with a key pair generated in `.keys/` (git-ignored).

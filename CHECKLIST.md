@@ -38,8 +38,7 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 ## Day 2: Data & FastAPI
 
 ### Environment & repo setup
-> note: PC tool check pending
-- [ ] 2.1 Install Python 3.11+ (via uv), Git, Docker Desktop, VS Code on your PC
+- [x] 2.1 Install Python 3.11+ (via uv), Git, Docker Desktop, VS Code on your PC
 - [x] 2.2 Create repo skeleton: `src/`, `tests/`, `data/`, `docs/`, `prompts/`, `infra/`
 - [x] 2.3 `pyproject.toml` with pinned dependencies; virtual environment
 - [x] 2.4 `.env.example`, `.gitignore`, config module (pydantic-settings)
