@@ -10,13 +10,13 @@ Update this file at the end of every working day: tick what was achieved, move a
 Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.py --write` to refresh this block (or use `tools/status_template.xlsx`).
 
 <!-- STATUS:START -->
-_Last generated: 2026-12-11 by `tools/status.py`_
+_Last generated: 2026-12-12 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 12/105 (11%)
+OVERALL PROJECT STATUS ..................... 34/105 (32%)
 
-  Day 1  Planning & Architecture ........... 12/13  ⏳ (LLM keys pending)
-  Day 2  Data & FastAPI ....................  0/22
+  Day 1  Planning & Architecture ........... 13/13  ✅
+  Day 2  Data & FastAPI .................... 21/22  ⏳ (PC tool check pending)
   Day 3  Specialist Agents .................  0/12
   Day 4  Supervisor Orchestration ..........  0/9
   Day 5  Hybrid RAG ........................  0/12
@@ -25,16 +25,14 @@ OVERALL PROJECT STATUS ..................... 12/105 (11%)
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 1: PLANNING & ARCHITECTURE ............. 12/13 (92%)
-  Project setup ............................ 3/3  ✅
-  Business case & requirements ............. 1/1  ✅
-  Architecture (paradigm, agents, RAG/LLM) .. 3/3  ✅
-  Evaluation, governance & security ........ 1/1  ✅
-  Solution overview (diagrams, approval) ... 2/2  ✅
-  Decisions & data design .................. 2/3  ⏳ LLM keys pending
+DAY 2: DATA & FASTAPI ...................... 21/22 (95%)
+  Environment & repo setup ................. 4/5  ⏳ PC tool check pending
+  Synthetic data & golden dataset .......... 10/10  ✅
+  API, auth & audit ........................ 6/6  ✅
+  Daily wrap-up ............................ 1/1  ✅
 
-  Remaining: 1.13 Confirm LLM API keys (carried to Day 2)
-  Overall project: 12/105 (11%)
+  Remaining: 2.1 Install Python 3.11+ (via uv), Git, Docker Desktop, VS Code on your PC
+  Overall project: 34/105 (32%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -44,6 +42,10 @@ DAY 1: PLANNING & ARCHITECTURE ............. 12/13 (92%)
     docs/11_open_decisions.md        decisions log
     docs/12_data_schema.md           Day 2 data spec
     tools/                           status summary generator (script + Excel)
+    src/fincrime/                    application code (data, auth, audit, API)
+    tests/                           pytest suite
+    data/golden/                     golden cases (small, full)
+    pyproject.toml · uv.lock         dependencies (uv)
 ```
 <!-- STATUS:END -->
 
@@ -75,28 +77,37 @@ Agree the business case, architecture, evaluation plan, security design and buil
 ---
 
 ## Day 2: Data & FastAPI
-**Date:**
+**Date:** 2026-12-12
 
 ### Goal
-Synthetic data with planted laundering patterns (the golden dataset) and a FastAPI skeleton serving it.
+Synthetic data with planted laundering patterns (the golden dataset) and a FastAPI service on top of it, with authentication, authorisation and audit.
 
-### Planned
-- [ ] Repo skeleton (`src/`, `tests/`, `data/`, `docs/`, `pyproject.toml`, `.env.example`)
-- [ ] Synthetic generator per `docs/12_data_schema.md` (seeded): customers, accounts, counterparties, transactions, KYC profiles, relationships, watchlists, alerts, documents, mock users
-- [ ] Plant known patterns with ground-truth labels: structuring/smurfing, round-tripping, fan-in/fan-out mule networks, rapid pass-through, sanctioned counterparty, shell-company layering, PEP exposure
-- [ ] Golden dataset file (`data/golden/`) with case IDs, expected flags, expected agent routing and expected evidence
-- [ ] FastAPI app: `/health`, `/customers/{id}`, `/transactions`, `/cases` (create/get), Pydantic models
-- [ ] JWT validation stub (local signing key; Entra-shaped claims)
-- [ ] Unit tests for the generator and API
+### Decisions (D14)
+uv · `src/fincrime/` layout · SQLAlchemy 2.0 · small + full data sizes · UK-flavoured fake names · 10,000 USD cash threshold · template documents · PyJWT RS256 mock Entra tokens · pytest + ruff · LLM = OpenAI (`gpt-4.1-mini`, `text-embedding-3-small`) from `.env`.
 
 ### Achieved
--
+- [x] Project setup: `pyproject.toml` + `uv.lock`, `.env.example`, `.gitignore` (covers `.env` and `.keys/`), settings module with secrets as `SecretStr`
+- [x] `.env` checked by key names only (APP_MODE, OPENAI_API_KEY, LLM_MODEL, EMBED_MODEL, JWT_SECRET); file renamed from `env` to `.env` so it is ignored by Git
+- [x] SQLAlchemy models for all schema tables + idempotency keys
+- [x] Seeded generator: customers, accounts, counterparties, 12 months of normal behaviour, KYC, relationships, sanctions/PEP lists, mock users
+- [x] 9 planted laundering patterns, clean false positives, prompt-injection decoys (transaction memo, KYC note, adverse media)
+- [x] 6 alert rules (R1–R6); every planted scenario triggers at least one rule
+- [x] Template documents: policies, typology notes, FATF summary, past cases, adverse media, with ACL metadata
+- [x] Golden files `data/golden/cases_small.jsonl` (27 cases) and `cases_full.jsonl` (103 cases)
+- [x] Data quality checks run on every generation
+- [x] FastAPI: `/health`, `/.well-known/jwks.json`, `/me`, `/customers/{id}`, `/accounts/{id}/transactions`, `/alerts`, `/cases` (create with `Idempotency-Key`, get)
+- [x] Mock Entra RS256 tokens + full JWT validation (signature, iss, aud, tid, exp, nbf)
+- [x] RBAC + ABAC (region, business unit, PEP clearance) with PII masking; admin has no customer-data access
+- [x] Hash-chained append-only audit log for allowed and denied access; `fincrime verify-audit`
+- [x] 27 tests passing on Python 3.11 and 3.13; ruff clean
+- [x] Code pushed to GitHub
 
 ### Remaining
--
+- [ ] 2.1 Check/install Python 3.11+ (uv), Git and Docker on Jibrin's PC and link the Desktop folder to the GitHub repo (waiting for Remote Control approval)
 
 ### Blockers / Notes
--
+- `JWT_SECRET` in `.env` is not used: tokens are RS256 with a key pair generated in `.keys/` (git-ignored).
+- Full dataset: ~2,100 customers and ~137k transactions (slightly under the 150k estimate), generated in about 4 seconds.
 
 ---
 

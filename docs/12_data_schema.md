@@ -183,3 +183,11 @@ Golden file: `data/golden/cases.jsonl`, one line per scenario:
 - `pattern_label` / `pattern_group_id` are never exposed through the API or to agents; only the eval harness reads them.
 - The generator is seeded (`--seed 42`) so the dataset is reproducible.
 - All names, addresses and documents are fictional; no real sanctions-list data.
+
+## 12.5 As built on Day 2
+- Generator: `src/fincrime/data/generator.py`, seeded (`DATA_SEED`, default 42). UK-flavoured names (Faker `en_GB`); sanctioned parties use non-UK name pools so ordinary payments do not match by coincidence.
+- Sizes: `small` ≈ 330 customers, 17k transactions, 27 golden cases (18 planted + 9 clean, 7 with prompt-injection text); `full` ≈ 2,100 customers, 137k transactions, 103 golden cases.
+- Alert rules (`data/alert_rules.py`): R1 structuring, R2 pass-through, R3 high-risk geography, R4 watchlist name match (≥ 0.88 similarity), R5 profile deviation (> 4× expected monthly volume), R6 fan-in/fan-out; R0 manual referral only if no rule fires. Every planted scenario currently triggers at least one rule.
+- Extra tables beyond §12.2: `idempotency_keys` (safe retries for `POST /cases`); `cases.subject_customer_ids` and `cases.created_by`; `documents.path`.
+- Golden files: `data/golden/cases_small.jsonl` and `cases_full.jsonl` (committed). Each line adds `scenario_group`, `subject_customer_ids`, `primary_account_ids`, `injection` and `injection_surface` to the fields in §12.3.
+- Mock users: USR-001 L1 analyst (north, personal banking, no PII), USR-002 L1 (south, business banking), USR-003 L2 (all, PII), USR-004 MLRO (all, PII, PEP clearance), USR-005 auditor, USR-006 platform admin (no customer data).

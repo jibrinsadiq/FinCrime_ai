@@ -4,6 +4,39 @@ Enterprise multi-agent financial crime investigation platform: specialist AI age
 
 **Build plan:** 8 days. Tasks are ticked in [CHECKLIST.md](CHECKLIST.md); the daily summary lives in [PROGRESS.md](PROGRESS.md) and is generated with `python tools/status.py --write` (or the Excel version, `tools/status_template.xlsx`).
 
+## Quick start (Windows, macOS or Linux)
+Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ for you).
+
+```bash
+uv sync                              # create .venv and install dependencies
+copy .env.example .env               # Windows (use cp on macOS/Linux), then add your keys
+uv run fincrime generate             # small synthetic dataset + golden cases (add --size full for ~137k txns)
+uv run fincrime users                # mock users (roles, region, PII and PEP access)
+uv run fincrime token USR-003        # access token for a user
+uv run fincrime serve                # API on http://127.0.0.1:8000  (docs at /docs)
+uv run pytest                        # tests
+uv run ruff check src tests          # lint
+```
+
+Call the API with the token, for example:
+```bash
+curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/alerts
+```
+
+## Code layout
+```
+src/fincrime/
+  config.py            settings from .env (secrets as SecretStr)
+  db/                  SQLAlchemy models and session
+  data/                synthetic data generator, planted patterns, alert rules, documents, loader
+  auth/                mock Entra tokens (RS256, JWKS) and RBAC/ABAC policy
+  audit/               append-only hash-chained audit log
+  api/                 FastAPI app and schemas
+  cli.py               `fincrime` command
+tests/                 pytest suite
+data/golden/           golden cases (committed); data/generated/ is git-ignored
+```
+
 ## Documentation
 | # | Document | Covers |
 |---|---|---|

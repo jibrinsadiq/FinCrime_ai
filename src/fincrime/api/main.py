@@ -1,0 +1,264 @@
+"""FinCrime AI API.
+
+Every endpoint except /health and the local JWKS needs a valid bearer token. Each request is
+checked with RBAC (what the user may do) and ABAC (which records they may see), and every data
+access, allowed or denied, is written to the hash-chained audit log.
+
+Run:  uv run fincrime serve
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Iterator
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
+from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from fincrime.audit.log import record
+from fincrime.auth import policy
+from fincrime.auth.tokens import Principal, TokenError, jwks, validate_token
+from fincrime.config import get_settings
+from fincrime.db.models import Account, Alert, Case, Customer, IdempotencyKey, Transaction
+from fincrime.db.session import session_scope
+
+from .schemas import AlertOut, CaseCreate, CaseOut, CustomerOut, MeOut, TransactionOut
+
+app = FastAPI(
+    title="FinCrime AI",
+    version="0.2.0",
+    description="Multi-agent financial crime investigation platform (synthetic data).",
+)
+bearer = HTTPBearer(auto_error=False)
+
+
+def get_db() -> Iterator[Session]:
+    yield from session_scope(get_settings().db_url())
+
+
+DB = Annotated[Session, Depends(get_db)]
+
+
+def get_principal(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)]) -> Principal:
+    if creds is None:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "missing bearer token", headers={"WWW-Authenticate": "Bearer"}
+        )
+    try:
+        return validate_token(creds.credentials)
+    except TokenError as e:
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            f"invalid token: {e}",
+            headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
+        ) from e
+
+
+User = Annotated[Principal, Depends(get_principal)]
+
+
+class Denied(Exception):
+    def __init__(self, detail: str) -> None:
+        self.detail = detail
+
+
+@app.exception_handler(Denied)
+async def _denied(_: Request, exc: Denied) -> JSONResponse:
+    return JSONResponse(status_code=403, content={"detail": exc.detail})
+
+
+def _audit(
+    db: Session,
+    p: Principal,
+    action: str,
+    outcome: str,
+    params: object = None,
+    resources: list[str] | None = None,
+    case_id: str | None = None,
+) -> None:
+    record(
+        db,
+        actor_type="user",
+        actor_id=p.user_id,
+        action=action,
+        outcome=outcome,
+        params=params,
+        resource_ids=resources,
+        case_id=case_id,
+    )
+
+
+def _require(db: Session, p: Principal, perm: str, action: str, params: object = None) -> None:
+    try:
+        policy.require(p, perm)
+    except policy.PermissionDenied as e:
+        _audit(db, p, action, "denied", params)
+        raise Denied(str(e)) from e
+
+
+def _customer_or_403(db: Session, p: Principal, customer_id: str, action: str) -> Customer:
+    c = db.get(Customer, customer_id)
+    if c is None or not policy.can_see_customer(p, c):
+        _audit(db, p, action, "denied", {"customer_id": customer_id}, [customer_id])
+        # Same answer for "missing" and "not allowed", so users cannot probe for records.
+        raise Denied("customer not found or not permitted")
+    return c
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/.well-known/jwks.json")
+def local_jwks() -> dict:
+    """Local stand-in for Entra ID's published signing keys."""
+    return jwks()
+
+
+@app.get("/me", response_model=MeOut)
+def me(p: User) -> MeOut:
+    return MeOut(
+        user_id=p.user_id,
+        name=p.name,
+        roles=list(p.roles),
+        region=p.region,
+        business_unit=p.business_unit,
+        pii_access=p.pii_access,
+        pep_clearance=p.pep_clearance,
+        permissions=sorted(policy.permissions(p)),
+    )
+
+
+@app.get("/customers/{customer_id}", response_model=CustomerOut)
+def get_customer(customer_id: str, p: User, db: DB) -> CustomerOut:
+    _require(db, p, "customers:read", "get_customer", {"customer_id": customer_id})
+    c = _customer_or_403(db, p, customer_id, "get_customer")
+    accounts = db.scalars(select(Account.account_id).where(Account.customer_id == customer_id)).all()
+    _audit(db, p, "get_customer", "success", {"customer_id": customer_id}, [customer_id])
+    return CustomerOut(**policy.customer_view(p, c), account_ids=list(accounts))
+
+
+@app.get("/accounts/{account_id}/transactions", response_model=list[TransactionOut])
+def get_transactions(
+    account_id: str,
+    p: User,
+    db: DB,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    limit: Annotated[int, Query(ge=1, le=1000)] = 200,
+) -> list[Transaction]:
+    params = {"account_id": account_id, "from": date_from, "to": date_to, "limit": limit}
+    _require(db, p, "transactions:read", "get_transactions", params)
+    acct = db.get(Account, account_id)
+    if acct is None:
+        _audit(db, p, "get_transactions", "denied", params, [account_id])
+        raise Denied("account not found or not permitted")
+    _customer_or_403(db, p, acct.customer_id, "get_transactions")
+    q = select(Transaction).where(Transaction.account_id == account_id)
+    if date_from:
+        q = q.where(Transaction.timestamp >= date_from)
+    if date_to:
+        q = q.where(Transaction.timestamp <= date_to)
+    rows = db.scalars(q.order_by(Transaction.timestamp).limit(limit)).all()
+    _audit(db, p, "get_transactions", "success", params, [account_id])
+    return list(rows)
+
+
+@app.get("/alerts", response_model=list[AlertOut])
+def list_alerts(
+    p: User,
+    db: DB,
+    alert_status: Annotated[str | None, Query(alias="status")] = None,
+    limit: Annotated[int, Query(ge=1, le=500)] = 100,
+) -> list[Alert]:
+    _require(db, p, "alerts:read", "list_alerts")
+    q = (
+        select(Alert)
+        .join(Customer, Customer.customer_id == Alert.customer_id)
+        .where(*policy.customer_filter(p, Customer))
+    )
+    if alert_status:
+        q = q.where(Alert.status == alert_status)
+    rows = db.scalars(q.order_by(Alert.triggered_at.desc()).limit(limit)).all()
+    _audit(db, p, "list_alerts", "success", {"status": alert_status, "limit": limit})
+    return list(rows)
+
+
+@app.get("/cases/{case_id}", response_model=CaseOut)
+def get_case(case_id: str, p: User, db: DB) -> Case:
+    _require(db, p, "cases:read", "get_case", {"case_id": case_id})
+    case = db.get(Case, case_id)
+    if case is None or not policy.can_see_case(p, case):
+        _audit(db, p, "get_case", "denied", {"case_id": case_id}, case_id=case_id)
+        raise Denied("case not found or not permitted")
+    _audit(db, p, "get_case", "success", {"case_id": case_id}, case_id=case_id)
+    return case
+
+
+@app.post("/cases", response_model=CaseOut, status_code=201)
+def create_case(
+    body: CaseCreate,
+    p: User,
+    db: DB,
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+) -> CaseOut | JSONResponse:
+    params = body.model_dump()
+    _require(db, p, "cases:create", "create_case", params)
+    req_hash = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    prior = db.get(IdempotencyKey, idempotency_key)
+    if prior is not None:
+        if prior.user_id != p.user_id or prior.request_hash != req_hash:
+            raise HTTPException(409, "Idempotency-Key already used for a different request")
+        return JSONResponse(status_code=201, content=prior.response_json)
+
+    alerts = db.scalars(select(Alert).where(Alert.alert_id.in_(body.alert_ids))).all()
+    if len(alerts) != len(set(body.alert_ids)):
+        _audit(db, p, "create_case", "denied", params)
+        raise Denied("alert not found or not permitted")
+    customers = [_customer_or_403(db, p, cid, "create_case") for cid in {a.customer_id for a in alerts}]
+    if any(a.status != "open" for a in alerts):
+        raise HTTPException(409, "one or more alerts are already in a case or closed")
+
+    now = datetime.now(UTC).replace(tzinfo=None, microsecond=0)
+    n = (db.scalar(select(func.count()).select_from(Case)) or 0) + 1
+    case_id = f"CASE-{n:05d}"
+    while db.get(Case, case_id) is not None:
+        n += 1
+        case_id = f"CASE-{n:05d}"
+    lead = customers[0]
+    case = Case(
+        case_id=case_id,
+        alert_ids=sorted(body.alert_ids),
+        subject_customer_ids=sorted(c.customer_id for c in customers),
+        assigned_to=p.user_id,
+        status="new",
+        region=lead.region,
+        business_unit=lead.business_unit,
+        classification="restricted" if any(c.is_pep for c in customers) else "confidential",
+        state_json={},
+        created_by=p.user_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(case)
+    for a in alerts:
+        a.status = "in_case"
+    out = CaseOut.model_validate(case)
+    db.add(
+        IdempotencyKey(
+            key=idempotency_key,
+            user_id=p.user_id,
+            request_hash=req_hash,
+            response_json=json.loads(out.model_dump_json()),
+            created_at=now,
+        )
+    )
+    _audit(db, p, "create_case", "success", params, body.alert_ids, case_id)  # commits everything
+    return out

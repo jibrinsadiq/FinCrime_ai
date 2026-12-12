@@ -29,44 +29,44 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 - [x] 1.12 Write approved overview into `docs/00_solution_overview.md`
 
 ### Decisions & data design
-> note: LLM keys pending
 - [x] 1.8 Close design decisions D1–D13 (decisions log)
 - [x] 1.9 Freeze Day 2 data schema and golden-dataset design
-- [ ] 1.13 Confirm LLM API keys (carried to Day 2)
+- [x] 1.13 Confirm LLM API keys (OpenAI keys in .env, confirmed Day 2)
 
 ---
 
 ## Day 2: Data & FastAPI
 
 ### Environment & repo setup
-- [ ] 2.1 Install Python 3.11+, Git, Docker Desktop, VS Code
-- [ ] 2.2 Create repo skeleton: `src/`, `tests/`, `data/`, `docs/`, `prompts/`, `infra/`
-- [ ] 2.3 `pyproject.toml` with pinned dependencies; virtual environment
-- [ ] 2.4 `.env.example`, `.gitignore`, config module (pydantic-settings)
-- [ ] 2.5 Initialise Git repo and first commit (optional: GitHub repo)
+> note: PC tool check pending
+- [ ] 2.1 Install Python 3.11+ (via uv), Git, Docker Desktop, VS Code on your PC
+- [x] 2.2 Create repo skeleton: `src/`, `tests/`, `data/`, `docs/`, `prompts/`, `infra/`
+- [x] 2.3 `pyproject.toml` with pinned dependencies; virtual environment
+- [x] 2.4 `.env.example`, `.gitignore`, config module (pydantic-settings)
+- [x] 2.5 Initialise Git repo and first commit (optional: GitHub repo)
 
 ### Synthetic data & golden dataset
-- [ ] 2.6 SQLAlchemy models for all tables in `12_data_schema.md`
-- [ ] 2.7 Generator: customers, accounts, counterparties (seeded)
-- [ ] 2.8 Generator: normal transaction behaviour
-- [ ] 2.9 Generator: KYC profiles, relationships, watchlists, mock users
-- [ ] 2.10 Plant the 9 laundering patterns with labels
-- [ ] 2.11 Plant prompt-injection decoys and clean false-positive cases
-- [ ] 2.12 Generate alerts from simple rules
-- [ ] 2.13 Synthetic documents: adverse media, internal policy, past cases
-- [ ] 2.14 Write golden file `data/golden/cases.jsonl`
-- [ ] 2.15 Data quality checks (row counts, labels hidden from API)
+- [x] 2.6 SQLAlchemy models for all tables in `12_data_schema.md`
+- [x] 2.7 Generator: customers, accounts, counterparties (seeded)
+- [x] 2.8 Generator: normal transaction behaviour
+- [x] 2.9 Generator: KYC profiles, relationships, watchlists, mock users
+- [x] 2.10 Plant the 9 laundering patterns with labels
+- [x] 2.11 Plant prompt-injection decoys and clean false-positive cases
+- [x] 2.12 Generate alerts from simple rules
+- [x] 2.13 Synthetic documents: adverse media, internal policy, past cases
+- [x] 2.14 Write golden file `data/golden/cases.jsonl`
+- [x] 2.15 Data quality checks (row counts, labels hidden from API)
 
 ### API, auth & audit
-- [ ] 2.16 FastAPI app with `/health`
-- [ ] 2.17 Mock token issuer + JWT validation dependency
-- [ ] 2.18 RBAC/ABAC policy module with row filters and PII masks
-- [ ] 2.19 Endpoints: `/customers/{id}`, `/accounts/{id}/transactions`, `/alerts`, `/cases` (create/get)
-- [ ] 2.20 Audit log writer (append-only, hash chain)
-- [ ] 2.21 Tests: generator, auth, policy, endpoints
+- [x] 2.16 FastAPI app with `/health`
+- [x] 2.17 Mock token issuer + JWT validation dependency
+- [x] 2.18 RBAC/ABAC policy module with row filters and PII masks
+- [x] 2.19 Endpoints: `/customers/{id}`, `/accounts/{id}/transactions`, `/alerts`, `/cases` (create/get)
+- [x] 2.20 Audit log writer (append-only, hash chain)
+- [x] 2.21 Tests: generator, auth, policy, endpoints
 
 ### Daily wrap-up
-- [ ] 2.22 Update PROGRESS.md
+- [x] 2.22 Update PROGRESS.md
 
 ---
 
@@ -232,3 +232,7 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | docs/11_open_decisions.md | decisions log |
 | docs/12_data_schema.md | Day 2 data spec |
 | tools/ | status summary generator (script + Excel) |
+| src/fincrime/ | application code (data, auth, audit, API) |
+| tests/ | pytest suite |
+| data/golden/ | golden cases (small, full) |
+| pyproject.toml · uv.lock | dependencies (uv) |

@@ -1,0 +1,64 @@
+"""Application settings, read from environment variables and the project's .env file.
+
+Secrets are typed as SecretStr so they never appear in logs or reprs.
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+# FATF "call for action" jurisdictions at the time of writing. Review against the current FATF list.
+DEFAULT_HIGH_RISK_COUNTRIES = ["IR", "KP", "MM"]
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=PROJECT_ROOT / ".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    app_mode: Literal["live", "mock"] = "mock"
+
+    # LLM (used from Day 3)
+    llm_provider: Literal["openai", "azure_openai", "anthropic", "ollama", "mock"] = "openai"
+    openai_api_key: SecretStr | None = None
+    llm_model: str = "gpt-4.1-mini"
+    embed_model: str = "text-embedding-3-small"
+
+    # Data
+    data_size: Literal["small", "full"] = "small"
+    data_seed: int = 42
+    cash_threshold_usd: float = 10_000.0
+    high_risk_countries: list[str] = Field(default_factory=lambda: list(DEFAULT_HIGH_RISK_COUNTRIES))
+    database_url: str | None = None  # default: sqlite file under data/generated/<size>/
+
+    # Auth (mock Entra ID). RS256 key pair lives in .keys/ (git-ignored).
+    auth_tenant_id: str = "fincrime-local-tenant"
+    auth_audience: str = "api://fincrime-api"
+    auth_key_dir: Path = PROJECT_ROOT / ".keys"
+    token_lifetime_minutes: int = 60
+    jwt_secret: SecretStr | None = None  # not used by RS256; kept so existing .env files load
+
+    @property
+    def auth_issuer(self) -> str:
+        # Same shape as an Entra ID v2.0 issuer, with a local tenant id.
+        return f"https://login.microsoftonline.com/{self.auth_tenant_id}/v2.0"
+
+    def data_dir(self, size: str | None = None) -> Path:
+        return PROJECT_ROOT / "data" / "generated" / (size or self.data_size)
+
+    def db_url(self, size: str | None = None) -> str:
+        if self.database_url and size is None:
+            return self.database_url
+        return f"sqlite:///{(self.data_dir(size) / 'fincrime.db').as_posix()}"
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

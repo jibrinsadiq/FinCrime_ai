@@ -1,10 +1,11 @@
-__pycache__/
-*.py[cod]
-.venv/
-.env
 *.db
-data/generated/
+*.py[cod]
+.DS_Store
+.env
+.keys/
 .pytest_cache/
 .ruff_cache/
-.DS_Store
+.venv/
+__pycache__/
+data/generated/
 ~$*.xlsx
