@@ -1,0 +1,234 @@
+# FinCrime AI: Master Checklist (start to finish)
+
+Tick items as they are done (`[x]`). Then run `python tools/status.py --write` to refresh the summary in `PROGRESS.md`.
+
+Format rules (the script relies on them): days are `## Day N: Title`, task groups are `### Group name`, an optional `> note: text` line under a group shows next to an unfinished group, tasks are `- [ ]` / `- [x]` / `- [~]` (partly done counts as not done).
+
+---
+
+## Day 1: Planning & Architecture
+
+### Project setup
+- [x] 1.1 Create project folder
+- [x] 1.2 Create daily progress log (`PROGRESS.md`)
+- [x] 1.10 Master checklist (this file)
+
+### Business case & requirements
+- [x] 1.3 Business case: problem, KPIs, ROI, success criteria, requirements
+
+### Architecture (paradigm, agents, RAG/LLM)
+- [x] 1.4 Solution paradigm: deterministic vs agentic vs human
+- [x] 1.5 Agent architecture: 4 agents, autonomy, orchestration, failure handling, tools
+- [x] 1.6 RAG, memory/state, LLM selection docs
+
+### Evaluation, governance & security
+- [x] 1.7 Evaluation, governance, security, deployment and observability docs
+
+### Solution overview (diagrams, approval)
+- [x] 1.11 Approve solution overview: system architecture, agent flow, tech stack diagrams
+- [x] 1.12 Write approved overview into `docs/00_solution_overview.md`
+
+### Decisions & data design
+> note: LLM keys pending
+- [x] 1.8 Close design decisions D1–D13 (decisions log)
+- [x] 1.9 Freeze Day 2 data schema and golden-dataset design
+- [ ] 1.13 Confirm LLM API keys (carried to Day 2)
+
+---
+
+## Day 2: Data & FastAPI
+
+### Environment & repo setup
+- [ ] 2.1 Install Python 3.11+, Git, Docker Desktop, VS Code
+- [ ] 2.2 Create repo skeleton: `src/`, `tests/`, `data/`, `docs/`, `prompts/`, `infra/`
+- [ ] 2.3 `pyproject.toml` with pinned dependencies; virtual environment
+- [ ] 2.4 `.env.example`, `.gitignore`, config module (pydantic-settings)
+- [ ] 2.5 Initialise Git repo and first commit (optional: GitHub repo)
+
+### Synthetic data & golden dataset
+- [ ] 2.6 SQLAlchemy models for all tables in `12_data_schema.md`
+- [ ] 2.7 Generator: customers, accounts, counterparties (seeded)
+- [ ] 2.8 Generator: normal transaction behaviour
+- [ ] 2.9 Generator: KYC profiles, relationships, watchlists, mock users
+- [ ] 2.10 Plant the 9 laundering patterns with labels
+- [ ] 2.11 Plant prompt-injection decoys and clean false-positive cases
+- [ ] 2.12 Generate alerts from simple rules
+- [ ] 2.13 Synthetic documents: adverse media, internal policy, past cases
+- [ ] 2.14 Write golden file `data/golden/cases.jsonl`
+- [ ] 2.15 Data quality checks (row counts, labels hidden from API)
+
+### API, auth & audit
+- [ ] 2.16 FastAPI app with `/health`
+- [ ] 2.17 Mock token issuer + JWT validation dependency
+- [ ] 2.18 RBAC/ABAC policy module with row filters and PII masks
+- [ ] 2.19 Endpoints: `/customers/{id}`, `/accounts/{id}/transactions`, `/alerts`, `/cases` (create/get)
+- [ ] 2.20 Audit log writer (append-only, hash chain)
+- [ ] 2.21 Tests: generator, auth, policy, endpoints
+
+### Daily wrap-up
+- [ ] 2.22 Update PROGRESS.md
+
+---
+
+## Day 3: Specialist Agents
+
+### LLM client, state & tool registry
+- [ ] 3.1 `LLMClient` interface + mock provider + chosen real provider
+- [ ] 3.2 `InvestigationCase` state model (Pydantic)
+- [ ] 3.3 Tool registry with schemas, per-agent allowlists, idempotency keys
+
+### Deterministic services
+- [ ] 3.4 Deterministic services: typology rules engine
+- [ ] 3.5 Deterministic services: sanctions/PEP fuzzy screening
+- [ ] 3.6 Deterministic services: NetworkX graph build + metrics (cycles, fan-in/out, paths to risk)
+
+### Specialist agents
+- [ ] 3.7 Agent 2: Transaction & Network Investigator (prompt + tools)
+- [ ] 3.8 Agent 3: KYC & Screening (prompt + tools)
+- [ ] 3.9 Agent 4: Compliance & Reporting (first version, without full RAG)
+- [ ] 3.10 Prompts versioned in `prompts/`
+
+### Testing & wrap-up
+- [ ] 3.11 Per-agent tests on golden cases (mock + real LLM)
+- [ ] 3.12 Update PROGRESS.md
+
+---
+
+## Day 4: Supervisor Orchestration
+
+### Supervisor & LangGraph flow
+- [ ] 4.1 Agent 1: Supervisor with structured routing output
+- [ ] 4.2 LangGraph graph: preprocess → triage → supervisor → specialists → compliance & reporting → validate → approval → finalise
+- [ ] 4.3 Parallel fan-out for Investigator + KYC & Screening
+
+### Reliability (retries, fallbacks, checkpoints)
+- [ ] 4.4 Retries with backoff, timeouts, budgets (steps, tokens, time)
+- [ ] 4.5 Fallbacks: secondary model, deterministic routing table, dead-letter queue
+- [ ] 4.6 SQLite checkpointer; resume a crashed case
+
+### API, routing check & wrap-up
+- [ ] 4.7 `/cases/{id}/run` endpoint (sync + streaming status)
+- [ ] 4.8 Routing accuracy check on golden set
+- [ ] 4.9 Update PROGRESS.md
+
+---
+
+## Day 5: Hybrid RAG
+
+### Corpus & indexing
+- [ ] 5.1 Corpus: FATF typologies/recommendations (public), synthetic policy, past cases
+- [ ] 5.2 Qdrant in Docker; collection with ACL payload fields
+- [ ] 5.3 Structure-aware chunking + metadata
+- [ ] 5.4 Embeddings + indexing job
+
+### Retrieval (hybrid, rerank, ACL, GraphRAG)
+- [ ] 5.5 BM25 + vector hybrid search with RRF fusion
+- [ ] 5.6 Reranker
+- [ ] 5.7 ACL pre-filter from user token claims
+- [ ] 5.8 GraphRAG: entity linking + neighbourhood context
+
+### Citations & agent integration
+- [ ] 5.9 Citation format and citation validator
+- [ ] 5.10 Wire RAG tools into Compliance & Reporting and Investigator
+
+### Retrieval evaluation & wrap-up
+- [ ] 5.11 Retrieval eval set (50+ questions) and Precision@K, Recall@K, MRR, NDCG
+- [ ] 5.12 Update PROGRESS.md
+
+---
+
+## Day 6: XGBoost Risk + Reports
+
+### Risk model (XGBoost + SHAP)
+- [ ] 6.1 Feature engineering: transaction, KYC and graph features
+- [ ] 6.2 Time-based train/test split
+- [ ] 6.3 Train XGBoost; tune; record AUC-PR, recall at fixed FPR
+- [ ] 6.4 SHAP global + per-case explanations
+- [ ] 6.5 Save model with version; `get_risk_score` tool
+- [ ] 6.6 Model card
+
+### SAR-style reports
+- [ ] 6.7 Report: 5W+H narrative + evidence table + citations template
+- [ ] 6.8 Export report to Markdown/PDF
+
+### Daily wrap-up
+- [ ] 6.9 Update PROGRESS.md
+
+---
+
+## Day 7: Governance, Eval, Approval
+
+### Human approval
+- [ ] 7.1 Human approval node (LangGraph interrupt) + `/cases/{id}/decision` with role check + idempotency key
+- [ ] 7.2 Four-eyes rule for SAR drafts (analyst + MLRO)
+
+### Guardrails & security tests
+- [ ] 7.3 Guardrails: PII redaction, output schema validation, tipping-off check
+- [ ] 7.4 Prompt-injection defences + red-team test suite
+- [ ] 7.5 Unauthorised-access test matrix (roles × attributes)
+
+### Evaluation harness
+- [ ] 7.6 Eval harness: retrieval, generation, citations
+- [ ] 7.7 Eval harness: routing, tool calling, task completion
+- [ ] 7.8 Eval harness: security, performance (P50/P95), cost per successful task
+- [ ] 7.9 Eval report (JSON + Markdown) with thresholds
+
+### System card & wrap-up
+- [ ] 7.10 System card for the agentic system
+- [ ] 7.11 Update PROGRESS.md
+
+---
+
+## Day 8: UI, Docker, CI/CD
+
+### Streamlit UI
+- [ ] 8.1 Login (mock Entra user picker)
+- [ ] 8.2 Case queue page
+- [ ] 8.3 Case detail: findings, risk score + SHAP chart, network graph, cited report
+- [ ] 8.4 Approve / reject / more-info with reason; satisfaction rating
+- [ ] 8.5 Audit trail view
+
+### Containers & observability
+- [ ] 8.6 Dockerfiles (api, ui), non-root, multi-stage
+- [ ] 8.7 docker-compose: api, ui, qdrant, langfuse
+- [ ] 8.8 Langfuse + OpenTelemetry tracing wired in
+- [ ] 8.9 Metrics/cost dashboard
+
+### CI/CD
+- [ ] 8.10 GitHub Actions: ruff, mypy, pytest
+- [ ] 8.11 Secret scan + image scan
+- [ ] 8.12 Eval gate on PRs
+- [ ] 8.13 Build and push images
+
+### Wrap-up (README, demo, results)
+- [ ] 8.14 README: setup, run, architecture, results
+- [ ] 8.15 Demo script (3–4 golden cases end to end)
+- [ ] 8.16 Final eval results vs success criteria
+- [ ] 8.17 Update PROGRESS.md
+
+---
+
+## Stretch
+
+### Stretch goals
+- [ ] S.1 Real Entra ID app registration + MSAL login
+- [ ] S.2 Deploy to Azure Container Apps
+- [ ] S.3 Bicep/Terraform IaC for Key Vault, VNet, private endpoints
+- [ ] S.4 Neo4j graph store
+- [ ] S.5 Map report to a jurisdiction SAR/STR format
+- [ ] S.6 Architecture diagrams in PowerPoint
+
+---
+
+## Where it is (repo: github.com/jibrinsadiq/FinCrime_ai)
+The summary ends with this file map. Add a row whenever a new important file or folder is created.
+
+| Path | Description |
+|---|---|
+| README.md | project index |
+| PROGRESS.md · CHECKLIST.md | tracking |
+| docs/00_solution_overview.md | architecture, agent flow, stack |
+| docs/01–10_*.md | design docs |
+| docs/11_open_decisions.md | decisions log |
+| docs/12_data_schema.md | Day 2 data spec |
+| tools/ | status summary generator (script + Excel) |

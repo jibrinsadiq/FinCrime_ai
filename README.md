@@ -1,0 +1,53 @@
+# FinCrime AI
+
+Enterprise multi-agent financial crime investigation platform: specialist AI agents gather and analyse evidence for AML alerts, an explainable XGBoost model scores risk, a hybrid RAG layer grounds findings in regulation and policy with citations, and a human analyst makes the final decision.
+
+**Build plan:** 8 days. Tasks are ticked in [CHECKLIST.md](CHECKLIST.md); the daily summary lives in [PROGRESS.md](PROGRESS.md) and is generated with `python tools/status.py --write` (or the Excel version, `tools/status_template.xlsx`).
+
+## Documentation
+| # | Document | Covers |
+|---|---|---|
+| 00 | [Solution overview](docs/00_solution_overview.md) | Approved system architecture, agent flow and tech stack diagrams |
+| 01 | [Business case](docs/01_business_case.md) | Problem, KPIs, ROI, success criteria, functional and non-functional requirements |
+| 02 | [Solution paradigm](docs/02_solution_paradigm.md) | Where to use deterministic code vs agents vs humans |
+| 03 | [Agent architecture](docs/03_agent_architecture.md) | 4 agents (max), autonomy levels, supervisor orchestration, failure handling (retries, idempotency, timeouts, fallbacks), framework, tool access |
+| 04 | [Knowledge access (RAG)](docs/04_knowledge_rag.md) | Hybrid vector + GraphRAG, citations, ACL filtering |
+| 05 | [Memory and state](docs/05_memory_state.md) | Shared `InvestigationCase` state, memory types, checkpointing |
+| 06 | [LLM selection](docs/06_llm_selection.md) | Criteria, options, model tiering (open decision) |
+| 07 | [Evaluation](docs/07_evaluation.md) | Evaluation layers, metrics, how each is measured, targets, CI gates |
+| 08 | [Governance](docs/08_governance.md) | Human-in-the-loop, model risk, prompt management, guardrails, regulation |
+| 09 | [Security](docs/09_security.md) | Entra ID, MSAL/OAuth/OIDC, JWT, RBAC/ABAC, managed identity, Unity Catalog, ACLs, allowlists, Key Vault, VNet, audit |
+| 10 | [Deployment and observability](docs/10_deployment_observability.md) | Docker, CI/CD, Azure infra, traces, metrics, dashboards |
+| 11 | [Decisions log](docs/11_open_decisions.md) | Day 1 decisions, local tech stack, designed-for vs mocked components |
+| 12 | [Data schema](docs/12_data_schema.md) | Tables, planted laundering patterns, golden dataset format |
+
+## High-level architecture
+```
+ Analyst (Streamlit UI, MSAL login)
+        │  JWT
+        ▼
+ FastAPI ── auth (JWT, RBAC/ABAC) ── audit log
+        │
+        ▼
+ LangGraph workflow
+   preprocess (rules, screening, graph metrics, XGBoost+SHAP)  ← deterministic
+   triage ──► 1. Supervisor agent
+                ├─ 2. Transaction & Network Investigator ─┐ tools (allowlisted, read-only,
+                └─ 3. KYC & Screening ────────────────────┘ user-scoped), run in parallel
+              4. Compliance & Reporting ── Hybrid RAG (vector + GraphRAG, ACL-filtered)
+                   ─► Validator ─► Human approval (interrupt) ─► Finalise
+        │
+        ▼
+ Data: transactions / KYC / watchlists (Unity Catalog in cloud; SQLite/DuckDB locally)
+ Observability: OpenTelemetry traces, metrics, cost; eval reports in CI
+```
+
+## Day plan
+1. Planning & architecture
+2. Data (golden dataset with planted laundering patterns) & FastAPI
+3. Specialist agents: Transaction & Network Investigator, KYC & Screening, Compliance & Reporting
+4. Supervisor orchestration
+5. Hybrid RAG (vector + GraphRAG)
+6. XGBoost risk scoring (SHAP) + reports
+7. Governance, evaluation, human approval
+8. Streamlit, Docker, CI/CD, deploy (cloud deploy is stretch)

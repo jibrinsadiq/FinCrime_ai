@@ -1,0 +1,36 @@
+# 11. Decisions Log
+
+Decisions closed on Day 1 (2026-12-11). Jibrin accepted the recommended option for each item. To change a decision, edit its row and note the date and reason.
+
+| # | Decision | Choice | Reason | Status |
+|---|---|---|---|---|
+| D1 | LLM provider and models | **Provider-agnostic** `LLMClient` interface (LangChain chat model). Config value `LLM_PROVIDER` = `azure_openai` \| `anthropic` \| `ollama` \| `mock`. Azure OpenAI is the preferred target if an Azure subscription is available. Unit tests always use `mock`. | Keys not yet confirmed; the interface lets us switch by config | **Partly open:** confirm which API keys are available before Day 3 |
+| D2 | Vector DB | **Qdrant** (Docker) locally; Azure AI Search as cloud target | Strong payload filtering for ACL retrieval | Closed |
+| D3 | Embeddings | **Same provider as the LLM**; local `bge-small` fallback for `ollama`/`mock` | One set of keys; offline fallback | Closed (follows D1) |
+| D4 | SAR / report format | **Generic 5W+H narrative** (who, what, when, where, why, how) + evidence table + citations | Jurisdiction-neutral; can be mapped to a regulator format later | Closed |
+| D5 | Agent framework | **LangGraph** | Explicit graph, checkpoints, `interrupt()` for human approval | Closed |
+| D6 | Local database | **SQLite** (synthetic source data, cases, audit, checkpoints) | Zero setup; Postgres in cloud | Closed |
+| D7 | Graph store | **NetworkX** in memory | Enough for synthetic data; Neo4j optional stretch | Closed |
+| D8 | Observability | **Langfuse** (self-hosted) + OpenTelemetry | LLM-aware traces and cost tracking, self-hostable | Closed |
+| D9 | Jurisdiction for regulation/policy corpus | **Generic FATF** | Public and jurisdiction-neutral | Closed |
+| D10 | Cloud deploy | **Stretch goal** after Day 8 essentials (Azure Container Apps) | Protects the core build | Closed |
+| D11 | Local login (mock Entra) | **Streamlit user picker** + locally signed Entra-shaped JWTs | No tenant admin needed; same validation code as real Entra | Closed |
+| D13 | Number of agents | **Maximum 4**: Supervisor; Transaction & Network Investigator; KYC & Screening; Compliance & Reporting. See `03_agent_architecture.md` §3.1 | Jibrin's constraint (2026-12-11); fewer handoffs and lower cost | Closed |
+| D12 | Day 2 data schema | **Frozen** as in `12_data_schema.md` | Agents, RAG and model all build on it | Closed |
+
+## Designed-for vs mocked in the local build
+| Enterprise component | Local build |
+|---|---|
+| Microsoft Entra ID / MSAL | Mocked: local token issuer with Entra-shaped claims (D11) |
+| JWT validation | Implemented (local JWKS) |
+| RBAC / ABAC | Implemented |
+| Managed identity / service principal | Mocked interface (`.env` creds) |
+| Databricks Unity Catalog | Mocked: row filters + column masks in the data-access layer over SQLite |
+| ACL retrieval filtering | Implemented (Qdrant payload filters) |
+| Agent tool allowlists | Implemented |
+| Azure Key Vault | Mocked: secrets interface over `.env` |
+| Private endpoints / VNet | Designed only (docs + IaC sketch); private docker network locally |
+| Audit logging | Implemented |
+
+## Local tech stack
+Python 3.11+, FastAPI, Pydantic v2, SQLAlchemy + SQLite, LangGraph, NetworkX, Qdrant, XGBoost + SHAP, Streamlit, Langfuse + OpenTelemetry, pytest, ruff, mypy, Docker Compose, GitHub Actions.
