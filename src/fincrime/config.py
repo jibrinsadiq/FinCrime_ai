@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     llm_model: str = "gpt-4.1-mini"
     embed_model: str = "text-embedding-3-small"
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 3  # transient errors (429/5xx), exponential backoff inside the client
+    agent_max_steps: int = 8  # tool calls per specialist invocation
+    agent_timeout_seconds: float = 90.0
 
     # Data
     data_size: Literal["small", "full"] = "small"
@@ -52,6 +56,13 @@ class Settings(BaseSettings):
 
     def data_dir(self, size: str | None = None) -> Path:
         return PROJECT_ROOT / "data" / "generated" / (size or self.data_size)
+
+    def active_data_dir(self) -> Path:
+        """Folder holding the active database and its generated documents."""
+        url = self.db_url()
+        if url.startswith("sqlite:///"):
+            return Path(url.removeprefix("sqlite:///")).parent
+        return self.data_dir()
 
     def db_url(self, size: str | None = None) -> str:
         if self.database_url and size is None:

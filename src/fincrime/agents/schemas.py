@@ -1,0 +1,112 @@
+"""What each agent must submit (via the `submit_findings` tool), and the deterministic validator.
+
+Validation rejects any evidence reference or citation that does not exist, that the user may not
+see, or that the agent never saw in its tool results or case data. The agent gets the errors back
+and one or two chances to repair; otherwise its section is marked incomplete.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
+
+from fincrime.auth.tokens import Principal
+from fincrime.db.models import Account, Counterparty, Customer, Document, Transaction, WatchlistEntry
+from fincrime.knowledge.search import allowed
+
+Typology = Literal[
+    "structuring",
+    "pass_through",
+    "round_tripping",
+    "mule_network",
+    "layering_shell",
+    "sanctions_exposure",
+    "pep_unusual_activity",
+    "profile_mismatch",
+    "high_risk_geography",
+]
+REF_RE = re.compile(r"\b(?:TXN-\d{7}|CPT-\d{6}|CUS-\d{6}|ACC-\d{6}|WL-\d{5}|DOC-\d{5}(?:#[a-z0-9-]+)?)")
+
+
+class EvidenceRef(BaseModel):
+    ref: str = Field(
+        description="An id you saw in tool results: TXN-, CPT-, CUS-, ACC-, WL- or DOC-xxxxx#section"
+    )
+    kind: Literal[
+        "transaction", "counterparty", "customer", "account", "document", "watchlist", "graph", "kyc"
+    ]
+    note: str = Field(default="", max_length=300, description="Why this item matters")
+
+
+class SpecialistSubmission(BaseModel):
+    summary: str = Field(max_length=1500, description="Plain-English findings, citing ids in [brackets]")
+    typologies: list[Typology] = Field(
+        default_factory=list,
+        description="Typologies supported by evidence; empty if activity looks legitimate",
+    )
+    risk_signals: list[str] = Field(default_factory=list, max_length=10)
+    evidence: list[EvidenceRef] = Field(min_length=1, max_length=25)
+    confidence: float = Field(ge=0, le=1)
+
+
+class Narrative(BaseModel):
+    who: str = Field(description="Subjects and connected parties, with ids")
+    what: str = Field(description="The suspicious activity, with transaction ids")
+    when: str
+    where: str = Field(description="Accounts, channels and jurisdictions")
+    why: str = Field(description="Why it is suspicious: typology, policy and regulation, with DOC citations")
+    how: str = Field(description="How the funds moved, step by step")
+
+
+class ComplianceSubmission(SpecialistSubmission):
+    recommendation: Literal["close_false_positive", "escalate_l2", "draft_sar"]
+    narrative: Narrative
+
+
+SUBMISSION_SCHEMAS: dict[str, type[SpecialistSubmission]] = {
+    "investigator": SpecialistSubmission,
+    "kyc_screening": SpecialistSubmission,
+    "compliance_reporting": ComplianceSubmission,
+}
+
+
+def _exists(db: Session, p: Principal, ref: str) -> bool:
+    prefix = ref.split("-")[0]
+    if prefix == "DOC":
+        doc_id = ref.split("#")[0]
+        d = db.get(Document, doc_id)
+        return d is not None and allowed(d, p)
+    model = {"TXN": Transaction, "CPT": Counterparty, "CUS": Customer, "ACC": Account, "WL": WatchlistEntry}[
+        prefix
+    ]
+    return db.get(model, ref) is not None
+
+
+def validate(db: Session, p: Principal, sub: SpecialistSubmission, seen_text: str) -> list[str]:
+    errors = []
+    refs = [e.ref for e in sub.evidence]
+    texts = [sub.summary]
+    if isinstance(sub, ComplianceSubmission):
+        texts += list(sub.narrative.model_dump().values())
+    refs += [m for t in texts for m in REF_RE.findall(t)]
+    for ref in dict.fromkeys(refs):
+        if not REF_RE.fullmatch(ref):
+            errors.append(f"'{ref}' is not a valid id format")
+        elif not _exists(db, p, ref):
+            errors.append(f"{ref} does not exist or is not accessible")
+        elif ref not in seen_text:
+            errors.append(
+                f"{ref} was not in any tool result or case data you received; cite only what you saw"
+            )
+    if isinstance(sub, ComplianceSubmission):
+        cites = REF_RE.findall(" ".join(sub.narrative.model_dump().values()))
+        if len(cites) < 3:
+            errors.append(
+                "the narrative needs at least 3 citations to transactions, entities or DOC passages"
+            )
+        if not any(c.startswith("DOC-") for c in cites):
+            errors.append("the 'why' must cite at least one policy, typology or regulation passage (DOC-...)")
+    return errors

@@ -72,24 +72,25 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 ## Day 3: Specialist Agents
 
 ### LLM client, state & tool registry
-- [ ] 3.1 `LLMClient` interface + mock provider + chosen real provider
-- [ ] 3.2 `InvestigationCase` state model (Pydantic)
-- [ ] 3.3 Tool registry with schemas, per-agent allowlists, idempotency keys
+- [x] 3.1 `LLMClient` interface + mock provider + chosen real provider
+- [x] 3.2 `InvestigationCase` state model (Pydantic)
+- [x] 3.3 Tool registry with schemas, per-agent allowlists, idempotency keys
 
 ### Deterministic services
-- [ ] 3.4 Deterministic services: typology rules engine
-- [ ] 3.5 Deterministic services: sanctions/PEP fuzzy screening
-- [ ] 3.6 Deterministic services: NetworkX graph build + metrics (cycles, fan-in/out, paths to risk)
+- [x] 3.4 Deterministic services: typology rules engine
+- [x] 3.5 Deterministic services: sanctions/PEP fuzzy screening
+- [x] 3.6 Deterministic services: NetworkX graph build + metrics (cycles, fan-in/out, paths to risk)
 
 ### Specialist agents
-- [ ] 3.7 Agent 2: Transaction & Network Investigator (prompt + tools)
-- [ ] 3.8 Agent 3: KYC & Screening (prompt + tools)
-- [ ] 3.9 Agent 4: Compliance & Reporting (first version, without full RAG)
-- [ ] 3.10 Prompts versioned in `prompts/`
+- [x] 3.7 Agent 2: Transaction & Network Investigator (prompt + tools)
+- [x] 3.8 Agent 3: KYC & Screening (prompt + tools)
+- [x] 3.9 Agent 4: Compliance & Reporting (first version, without full RAG)
+- [x] 3.10 Prompts versioned in `prompts/`
 
 ### Testing & wrap-up
+> note: live LLM run pending on PC
 - [ ] 3.11 Per-agent tests on golden cases (mock + real LLM)
-- [ ] 3.12 Update PROGRESS.md
+- [x] 3.12 Update PROGRESS.md
 
 ---
 
@@ -235,3 +236,5 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | tests/ | pytest suite |
 | data/golden/ | golden cases (small, full) |
 | pyproject.toml · uv.lock | dependencies (uv) |
+| src/fincrime/agents/ · tools/ · services/ | Day 3 agents, tool registry, rules/screening/graph |
+| prompts/ | versioned agent prompts |

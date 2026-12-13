@@ -46,6 +46,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
     sub.add_parser("verify-audit", help="verify the audit log hash chain")
+    inv = sub.add_parser("investigate", help="run the specialist agents on a case")
+    inv.add_argument("case_id")
+    inv.add_argument("--user", default="USR-004", help="mock user the agents act for (default: MLRO)")
+    inv.add_argument("--agents", default=None, help="comma-separated subset, e.g. investigator,kyc_screening")
     args = ap.parse_args(argv)
 
     if args.cmd == "generate":
@@ -81,6 +85,50 @@ def main(argv: list[str] | None = None) -> int:
             ok, bad = verify_chain(db)
             print("Audit chain OK" if ok else f"Audit chain BROKEN at audit_id {bad}")
             return 0 if ok else 2
+    elif args.cmd == "investigate":
+        return _investigate(args)
+    return 0
+
+
+def _investigate(args: argparse.Namespace) -> int:
+    from fincrime.agents.specialists import investigate
+    from fincrime.auth.tokens import Principal
+    from fincrime.db.session import session_scope
+    from fincrime.llm.client import get_chat_model
+
+    settings = get_settings()
+    user = next((u for u in _users() if u["user_id"] == args.user), None)
+    if user is None:
+        print(f"Unknown user {args.user}", file=sys.stderr)
+        return 1
+    p = Principal(
+        user["user_id"],
+        user["display_name"],
+        tuple(user["roles"]),
+        user["region"],
+        user["business_unit"],
+        user["pii_access"],
+        user["pep_clearance"],
+    )
+    agents = args.agents.split(",") if args.agents else None
+    for db in session_scope(settings.db_url()):
+        case = investigate(
+            db, p, args.case_id, lambda _a: get_chat_model(settings), agents, settings.llm_model
+        )
+        print(
+            f"{case.case_id}  risk {case.risk.tier} ({case.risk.score:.0f})  "
+            f"tokens in/out {case.budget.input_tokens}/{case.budget.output_tokens}  "
+            f"tool calls {case.budget.tool_calls}  {case.budget.elapsed_s:.1f}s"
+        )
+        for name, f in case.findings.items():
+            status = "ok" if f.complete else f"INCOMPLETE ({f.error})"
+            print(f"\n== {name} [{status}] typologies={f.typologies} confidence={f.confidence}")
+            print(f.summary)
+            if f.recommendation:
+                print(f"Recommendation: {f.recommendation}")
+            if f.narrative:
+                for k, v in f.narrative.items():
+                    print(f"  {k.upper()}: {v}")
     return 0
 
 

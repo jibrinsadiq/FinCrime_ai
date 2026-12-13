@@ -6,9 +6,9 @@ Design constraint (Day 1): **no more than 4 agents**. Work that does not need an
 | # | Agent | Responsibility | Tools (allowlist) | Output into case state |
 |---|---|---|---|---|
 | 1 | **Supervisor** | Reads the case and pre-computed facts, decides which specialists to call and in what order, decides when evidence is sufficient, merges findings, resolves conflicts between agents | `route_to_agent`, `get_case_summary` (no data tools) | Plan, routing decisions with reasons, merged findings |
-| 2 | **Transaction & Network Investigator** | How the money moved and who it connects: structuring, velocity, pass-through, round-tripping, high-risk geographies, mule rings, shell-company layering, paths to sanctioned/high-risk entities | `get_transactions`, `run_typology_rules`, `get_account_profile`, `get_entity_graph`, `find_cycles`, `shortest_path_to_risk`, `graph_rag_query` | Typology flags, supporting transaction IDs, network findings + subgraph for the UI |
+| 2 | **Transaction & Network Investigator** | How the money moved and who it connects: structuring, velocity, pass-through, round-tripping, high-risk geographies, mule rings, shell-company layering, paths to sanctioned/high-risk entities | `get_transactions`, `run_typology_rules`, `get_account_profile`, `get_entity_graph`, `find_cycles`, `shortest_path_to_risk` (+ `graph_rag_query` on Day 5) | Typology flags, supporting transaction IDs, network findings + subgraph for the UI |
 | 3 | **KYC & Screening** | Who the customer is: profile consistency, expected vs actual activity, sanctions/PEP screening, adverse media, overdue reviews, UBO/director links | `get_customer_kyc`, `screen_sanctions_pep`, `search_adverse_media` | KYC risk view, screening hits with match scores, KYC gaps |
-| 4 | **Compliance & Reporting** | What it means and what to write: maps findings to FATF typologies and internal policy (RAG with citations), checks thresholds, recommends a disposition, drafts the 5W+H SAR-style narrative and evidence table | `search_regulations` (RAG), `search_policies` (RAG), `search_past_cases` (RAG), `get_risk_score`, `get_case_state`, `render_report` | Regulatory mapping with citations, recommendation, draft report with a citation per claim |
+| 4 | **Compliance & Reporting** | What it means and what to write: maps findings to FATF typologies and internal policy (RAG with citations), checks thresholds, recommends a disposition, drafts the 5W+H SAR-style narrative and evidence table | `search_regulations`, `search_policies`, `search_past_cases` (keyword search until Day 5 RAG), `get_risk_score`, `get_case_state` | Regulatory mapping with citations, recommendation, draft report with a citation per claim |
 
 Not agents (deterministic services): rules engine, sanctions/PEP screening engine, graph metrics, XGBoost scorer + SHAP, report template renderer, PII redactor, validators, audit logger.
 
@@ -72,3 +72,9 @@ Alternatives considered: Microsoft AutoGen / Semantic Kernel (good Azure fit, le
 - Tool calls run **on behalf of the user** (user's identity/claims propagated), so an agent never sees data the analyst could not see.
 - Parameter validation: ranges, ID formats, max date windows, max rows returned.
 - Optional: expose tools over MCP later for reuse by other clients.
+
+## 3.7 As built on Day 3
+- Every specialist also gets one extra tool, `submit_findings`, whose arguments are the agent's output schema (`src/fincrime/agents/schemas.py`). A deterministic validator rejects ids that do not exist, that the user cannot see, or that the agent never saw in its tool results; the agent gets the errors back and up to 2 repairs.
+- The report is rendered deterministically from the Compliance & Reporting submission (full report on Day 6), so `render_report` is not an agent tool.
+- Tools also enforce **case scoping**: an agent can only query the case's subjects, their accounts and linked parties from the graph.
+- Budgets: 8 tool calls per agent, 90 s per agent, 30 s per LLM call with 3 client retries; a nudge if the model stops without submitting. Failures mark the agent's section incomplete instead of failing the case.

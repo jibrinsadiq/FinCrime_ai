@@ -1,0 +1,230 @@
+"""A bounded tool-calling agent built as a small LangGraph graph (decision D15).
+
+    agent ──tool calls──► tools ──► agent ... ──submit_findings (valid)──► END
+      │ no tool call                 │ invalid submission → errors returned, repair (max 2)
+      └► nudge (once) ──► agent      └ step / time budget reached → END, marked incomplete
+
+The agent can only call the tools on its allowlist plus `submit_findings`. Failures never crash
+the case: they are recorded and the agent's section is marked incomplete.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import Annotated, Any, TypedDict
+
+from langchain_core.language_models.chat_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import StructuredTool
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from pydantic import ValidationError
+
+from fincrime.agents.schemas import SUBMISSION_SCHEMAS, validate
+from fincrime.audit.log import record
+from fincrime.case.state import AgentFinding, ErrorRecord, EvidenceItem
+from fincrime.config import PROJECT_ROOT, get_settings
+from fincrime.tools.registry import ALLOWLISTS, TOOLS, ToolContext, call_tool
+
+PROMPT_DIR = PROJECT_ROOT / "prompts"
+SUBMIT = "submit_findings"
+
+
+def load_prompt(agent: str) -> tuple[str, str]:
+    shared = (PROMPT_DIR / "_shared.md").read_text(encoding="utf-8")
+    text = (PROMPT_DIR / f"{agent}.md").read_text(encoding="utf-8")
+    first = text.splitlines()[0]
+    version = first.split("version:")[1].strip(" ->") if "version:" in first else "unversioned"
+    return f"{text}\n\n{shared}", f"{agent}@{version}"
+
+
+class AgentState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
+    submission: dict[str, Any] | None
+    steps: int
+    repairs: int
+    nudges: int
+    error: str | None
+
+
+def _lc_tools(agent: str) -> list[StructuredTool]:
+    tools = [
+        StructuredTool.from_function(
+            func=lambda **_: "", name=s.name, description=s.description, args_schema=s.args
+        )
+        for s in (TOOLS[n] for n in ALLOWLISTS[agent])
+    ]
+    schema = SUBMISSION_SCHEMAS[agent]
+    tools.append(
+        StructuredTool.from_function(
+            func=lambda **_: "",
+            name=SUBMIT,
+            args_schema=schema,
+            description="Submit your final findings. Call exactly once, when your investigation is complete.",
+        )
+    )
+    return tools
+
+
+def run_agent(
+    agent: str, ctx: ToolContext, llm: BaseChatModel, model_name: str | None = None
+) -> AgentFinding:
+    settings = get_settings()
+    case = ctx.case
+    system, prompt_version = load_prompt(agent)
+    ctx.prompt_version, ctx.model = prompt_version, model_name
+    bound = llm.bind_tools(_lc_tools(agent))
+    schema = SUBMISSION_SCHEMAS[agent]
+    deadline = time.monotonic() + settings.agent_timeout_seconds
+    max_steps = settings.agent_max_steps + 3  # tool steps plus room to submit and repair
+    seen: list[str] = [
+        json.dumps(case.brief(), default=str),
+        json.dumps([e.model_dump() for e in case.evidence], default=str),
+    ]
+
+    def agent_node(state: AgentState) -> dict[str, Any]:
+        try:
+            resp = bound.invoke(state["messages"])
+        except Exception as e:  # provider error after the client's own retries
+            return {
+                "error": f"LLM call failed: {type(e).__name__}: {str(e)[:200]}",
+                "steps": state["steps"] + 1,
+            }
+        usage = getattr(resp, "usage_metadata", None) or {}
+        case.budget.input_tokens += usage.get("input_tokens", 0)
+        case.budget.output_tokens += usage.get("output_tokens", 0)
+        case.budget.steps += 1
+        return {"messages": [resp], "steps": state["steps"] + 1}
+
+    def tools_node(state: AgentState) -> dict[str, Any]:
+        last = state["messages"][-1]
+        out: list[BaseMessage] = []
+        submission, repairs = None, state["repairs"]
+        for tc in last.tool_calls:
+            if tc["name"] == SUBMIT:
+                try:
+                    sub = schema.model_validate(tc["args"])
+                    errors = validate(ctx.db, ctx.principal, sub, "\n".join(seen))
+                except ValidationError as e:
+                    errors = [f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()[:8]]
+                if errors:
+                    repairs += 1
+                    out.append(
+                        ToolMessage(
+                            content=json.dumps({"accepted": False, "errors": errors}), tool_call_id=tc["id"]
+                        )
+                    )
+                else:
+                    submission = sub.model_dump()
+                    out.append(ToolMessage(content=json.dumps({"accepted": True}), tool_call_id=tc["id"]))
+            else:
+                text = call_tool(ctx, tc["name"], tc["args"])
+                seen.append(text)
+                case.budget.tool_calls += 1
+                out.append(ToolMessage(content=text, tool_call_id=tc["id"]))
+        return {"messages": out, "submission": submission, "repairs": repairs}
+
+    def nudge_node(state: AgentState) -> dict[str, Any]:
+        return {
+            "messages": [HumanMessage(content=f"Call {SUBMIT} now with your findings.")],
+            "nudges": state["nudges"] + 1,
+        }
+
+    def after_agent(state: AgentState) -> str:
+        if state["error"]:
+            return END
+        last = state["messages"][-1]
+        if isinstance(last, AIMessage) and last.tool_calls:
+            return "tools"
+        return "nudge" if state["nudges"] < 1 else END
+
+    def after_tools(state: AgentState) -> str:
+        if state["submission"] or state["repairs"] > 2:
+            return END
+        if state["steps"] >= max_steps or time.monotonic() > deadline:
+            return END
+        return "agent"
+
+    g = StateGraph(AgentState)
+    g.add_node("agent", agent_node)
+    g.add_node("tools", tools_node)
+    g.add_node("nudge", nudge_node)
+    g.add_edge(START, "agent")
+    g.add_conditional_edges("agent", after_agent, ["tools", "nudge", END])
+    g.add_conditional_edges("tools", after_tools, ["agent", END])
+    g.add_edge("nudge", "agent")
+    graph = g.compile()
+
+    task = (
+        f"Investigate case {case.case_id}. Case data (from deterministic pre-processing, trusted):\n"
+        f"<case_data>\n{json.dumps(case.brief(), indent=1, default=str)}\n</case_data>"
+    )
+    if case.evidence:
+        task += (
+            "\nEvidence already gathered by other agents:\n<evidence>\n"
+            + json.dumps([e.model_dump() for e in case.evidence], default=str)
+            + "\n</evidence>"
+        )
+    started = time.monotonic()
+    state = graph.invoke(
+        {
+            "messages": [SystemMessage(content=system), HumanMessage(content=task)],
+            "submission": None,
+            "steps": 0,
+            "repairs": 0,
+            "nudges": 0,
+            "error": None,
+        },
+        {"recursion_limit": 4 * max_steps + 10},
+    )
+    case.budget.elapsed_s += round(time.monotonic() - started, 2)
+
+    sub = state["submission"]
+    if sub is None:
+        reason = state["error"] or (
+            "invalid submission after repairs"
+            if state["repairs"] > 2
+            else "no findings submitted within the step/time budget"
+        )
+        case.errors.append(ErrorRecord(where=agent, message=reason))
+        finding = AgentFinding(
+            agent=agent,
+            summary=f"Incomplete: {reason}",
+            complete=False,
+            error=reason,
+            confidence=0,
+            prompt_version=prompt_version,
+            model=model_name,
+        )
+    else:
+        finding = AgentFinding(
+            agent=agent,
+            summary=sub["summary"],
+            typologies=sub["typologies"],
+            risk_signals=sub["risk_signals"],
+            evidence=[EvidenceItem(**e, source_agent=agent) for e in sub["evidence"]],
+            confidence=sub["confidence"],
+            recommendation=sub.get("recommendation"),
+            narrative=sub.get("narrative"),
+            prompt_version=prompt_version,
+            model=model_name,
+        )
+        case.evidence.extend(finding.evidence)
+    case.findings[agent] = finding
+    record(
+        ctx.db,
+        actor_type="agent",
+        actor_id=agent,
+        on_behalf_of=ctx.principal.user_id,
+        action="agent_finished",
+        case_id=case.case_id,
+        outcome="success" if finding.complete else "error",
+        params={"typologies": finding.typologies, "complete": finding.complete},
+        model=model_name,
+        prompt_version=prompt_version,
+    )
+    return finding
+
+
+__all__ = ["run_agent", "load_prompt"]

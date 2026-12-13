@@ -10,14 +10,14 @@ Update this file at the end of every working day: tick what was achieved, move a
 Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.py --write` to refresh this block (or use `tools/status_template.xlsx`).
 
 <!-- STATUS:START -->
-_Last generated: 2026-12-12 by `tools/status.py`_
+_Last generated: 2026-12-13 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 35/105 (33%)
+OVERALL PROJECT STATUS ..................... 46/105 (44%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
-  Day 3  Specialist Agents .................  0/12
+  Day 3  Specialist Agents ................. 11/12  ⏳ (live LLM run pending on PC)
   Day 4  Supervisor Orchestration ..........  0/9
   Day 5  Hybrid RAG ........................  0/12
   Day 6  XGBoost Risk + Reports ............  0/9
@@ -25,14 +25,14 @@ OVERALL PROJECT STATUS ..................... 35/105 (33%)
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 2: DATA & FASTAPI ...................... 22/22 (100%)
-  Environment & repo setup ................. 5/5  ✅
-  Synthetic data & golden dataset .......... 10/10  ✅
-  API, auth & audit ........................ 6/6  ✅
-  Daily wrap-up ............................ 1/1  ✅
+DAY 3: SPECIALIST AGENTS ................... 11/12 (92%)
+  LLM client, state & tool registry ........ 3/3  ✅
+  Deterministic services ................... 3/3  ✅
+  Specialist agents ........................ 4/4  ✅
+  Testing & wrap-up ........................ 1/2  ⏳ live LLM run pending on PC
 
-  Remaining: none, Day 2 complete
-  Overall project: 35/105 (33%)
+  Remaining: 3.11 Per-agent tests on golden cases (mock + real LLM)
+  Overall project: 46/105 (44%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -46,6 +46,8 @@ DAY 2: DATA & FASTAPI ...................... 22/22 (100%)
     tests/                           pytest suite
     data/golden/                     golden cases (small, full)
     pyproject.toml · uv.lock         dependencies (uv)
+    src/fincrime/agents/ · tools/ · services/ Day 3 agents, tool registry, rules/screening/graph
+    prompts/                         versioned agent prompts
 ```
 <!-- STATUS:END -->
 
@@ -113,27 +115,31 @@ uv · `src/fincrime/` layout · SQLAlchemy 2.0 · small + full data sizes · UK-
 ---
 
 ## Day 3: Specialist Agents
-**Date:**
+**Date:** 2026-12-13
 
 ### Goal
-Three specialist agents (4 agents in total with the Day 4 supervisor), each with its own tool allowlist, working against the Day 2 data.
+Three specialist agents (4 with the Day 4 supervisor), each with its own tool allowlist, working against the Day 2 data.
 
-### Planned
-- [ ] Shared `InvestigationCase` state object (Pydantic)
-- [ ] Transaction & Network Investigator (typology rules, velocity, structuring + NetworkX cycles, fan-in/out, paths to sanctioned entities)
-- [ ] KYC & Screening agent (profile consistency, PEP/sanctions screening, adverse media)
-- [ ] Compliance & Reporting agent (maps findings to typologies/policy with citations, drafts 5W+H narrative; full RAG wired on Day 5)
-- [ ] Tool layer with schemas, allowlists and idempotent calls
-- [ ] Per-agent tests against golden cases
+### Decisions (D15)
+LangChain ChatOpenAI behind `get_chat_model()` · bounded LangGraph tool-calling agents with `submit_findings` schemas · in-process tools running as the analyst · RapidFuzz screening · rules R1–R6 + X1–X3 · interim keyword search with citations · gpt-4.1-mini · versioned prompts · mock + live tests.
 
 ### Achieved
--
+- [x] `get_chat_model()` (OpenAI from `.env`, or a scripted mock for tests)
+- [x] `InvestigationCase` shared state model
+- [x] Tool registry: 14 tools, per-agent allowlists, case scoping, idempotency cache, audit of every call (agent acting on behalf of the user)
+- [x] Deterministic services: rules engine (R1–R6 + round amounts, velocity spike, dormant reactivation), RapidFuzz sanctions/PEP screening, NetworkX entity graph (material cycles, paths to risk), KYC gap checks, interim risk score
+- [x] Pre-processing builds the case before any agent runs; cycles are found only in the round-tripping and layering cases
+- [x] Agents: Transaction & Network Investigator, KYC & Screening, Compliance & Reporting (5W+H narrative, recommendation, DOC citations)
+- [x] Citation validator: rejects ids that do not exist, are not accessible or were never seen by the agent
+- [x] Prompts in `prompts/` with versions recorded in audit and findings
+- [x] `uv run fincrime investigate CASE-00011 --user USR-004`
+- [x] 42 tests passing (mock LLM): happy path, allowlist denial, out-of-case denial, idempotency, hallucinated evidence repair, runaway agent stopped, LLM failure handled, three-agent end to end
 
 ### Remaining
--
+- [ ] 3.11 Live run on 6 golden cases with the real model (`uv run pytest -m live -s`): needs your OpenAI key, so it runs on your PC
 
 ### Blockers / Notes
--
+- The interim risk score is a simple heuristic; several high-risk golden cases score "medium" until the XGBoost model on Day 6.
 
 ---
 
