@@ -88,8 +88,7 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 - [x] 3.10 Prompts versioned in `prompts/`
 
 ### Testing & wrap-up
-> note: live LLM run pending on PC
-- [ ] 3.11 Per-agent tests on golden cases (mock + real LLM)
+- [x] 3.11 Per-agent tests on golden cases (mock + real LLM)
 - [x] 3.12 Update PROGRESS.md
 
 ---

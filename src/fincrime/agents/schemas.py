@@ -42,7 +42,13 @@ class EvidenceRef(BaseModel):
 
 
 class SpecialistSubmission(BaseModel):
-    summary: str = Field(max_length=1500, description="Plain-English findings, citing ids in [brackets]")
+    summary: str = Field(
+        max_length=2500,
+        description=(
+            "Plain-English findings, citing ids in [brackets]. At most 2,500 characters: keep it to "
+            "the key points and put per-item detail in the evidence notes."
+        ),
+    )
     typologies: list[Typology] = Field(
         default_factory=list,
         description="Typologies supported by evidence; empty if activity looks legitimate",

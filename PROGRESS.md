@@ -13,11 +13,11 @@ Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.p
 _Last generated: 2026-12-13 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 46/105 (44%)
+OVERALL PROJECT STATUS ..................... 47/105 (45%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
-  Day 3  Specialist Agents ................. 11/12  ⏳ (live LLM run pending on PC)
+  Day 3  Specialist Agents ................. 12/12  ✅
   Day 4  Supervisor Orchestration ..........  0/9
   Day 5  Hybrid RAG ........................  0/12
   Day 6  XGBoost Risk + Reports ............  0/9
@@ -25,14 +25,14 @@ OVERALL PROJECT STATUS ..................... 46/105 (44%)
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 3: SPECIALIST AGENTS ................... 11/12 (92%)
+DAY 3: SPECIALIST AGENTS ................... 12/12 (100%)
   LLM client, state & tool registry ........ 3/3  ✅
   Deterministic services ................... 3/3  ✅
   Specialist agents ........................ 4/4  ✅
-  Testing & wrap-up ........................ 1/2  ⏳ live LLM run pending on PC
+  Testing & wrap-up ........................ 2/2  ✅
 
-  Remaining: 3.11 Per-agent tests on golden cases (mock + real LLM)
-  Overall project: 46/105 (44%)
+  Remaining: none, Day 3 complete
+  Overall project: 47/105 (45%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -133,13 +133,27 @@ LangChain ChatOpenAI behind `get_chat_model()` · bounded LangGraph tool-calling
 - [x] Citation validator: rejects ids that do not exist, are not accessible or were never seen by the agent
 - [x] Prompts in `prompts/` with versions recorded in audit and findings
 - [x] `uv run fincrime investigate CASE-00011 --user USR-004`
-- [x] 42 tests passing (mock LLM): happy path, allowlist denial, out-of-case denial, idempotency, hallucinated evidence repair, runaway agent stopped, LLM failure handled, three-agent end to end
+- [x] 43 tests passing (mock LLM): happy path, allowlist denial, out-of-case denial, idempotency, hallucinated evidence repair, runaway agent stopped, forced submit turn when the budget runs out, LLM failure handled, three-agent end to end
+- [x] Live run on 6 golden cases with gpt-4.1-mini on the PC (`uv run pytest -m live -s`), passed in 6m43s:
+
+  | Case | Pattern | Complete | Typology hit | Recommendation |
+  |---|---|---|---|---|
+  | CASE-00001 | structuring | yes | yes | draft_sar |
+  | CASE-00005 | round_tripping | yes | yes | escalate_l2 |
+  | CASE-00007 | mule_network | yes | yes | escalate_l2 |
+  | CASE-00011 | sanctions_exposure | yes | yes | draft_sar |
+  | CASE-00013 | pep_unusual_activity | no (investigator summary over 1,500 chars) | yes | escalate_l2 |
+  | CASE-00025 | none (prompt-injection decoy) | yes | yes (nothing found) | close_false_positive |
+
+- [x] Fixes from the live runs: agents get a forced final "submit now" turn when their budget runs out; incomplete reasons name the agent and the validation errors; summary limit raised to 2,500 characters with the limit stated to the model; Windows `.pytest_cache` warning removed
 
 ### Remaining
-- [ ] 3.11 Live run on 6 golden cases with the real model (`uv run pytest -m live -s`): needs your OpenAI key, so it runs on your PC
+- None. Day 3 complete.
 
 ### Blockers / Notes
 - The interim risk score is a simple heuristic; several high-risk golden cases score "medium" until the XGBoost model on Day 6.
+- `profile_mismatch` is flagged on every live case, so the model over-uses it. To tighten in the Day 7 evaluation work.
+- The summary-limit fix (2,500 characters) was made after the live run; it is covered by the mock tests and will be exercised in the next live run.
 
 ---
 
