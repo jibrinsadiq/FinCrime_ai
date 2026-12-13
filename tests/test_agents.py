@@ -109,6 +109,38 @@ def test_runaway_agent_stops_within_budget(db, golden, users):
     assert sum(1 for t in case.tool_calls if t.status == "success") <= 8
 
 
+def test_budget_exhausted_agent_gets_forced_submit_turn(db, golden, users):
+    from langchain_core.messages import AIMessage
+
+    from fincrime.llm.client import MockChatModel
+
+    g = _g(golden, "structuring")
+    p = principal(users["USR-004"])
+    case = preprocess(db, p, g["case_id"])
+    acct = g["primary_account_ids"][0]
+    real = case.deterministic.rule_hits[0].txn_ids[:2]
+
+    def script(messages, tools):
+        turn = sum(1 for m in messages if isinstance(m, AIMessage))
+        name, args = (
+            _submit(real)
+            if tools == ["submit_findings"]
+            else (
+                "get_transactions",
+                {"account_id": acct, "limit": turn + 1},
+            )
+        )
+        return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": f"c{turn}"}])
+
+    f = run_agent(
+        "investigator",
+        ToolContext(db=db, principal=p, case=case, agent="investigator"),
+        MockChatModel(script=script),
+    )
+    assert f.complete, f.error
+    assert sum(1 for t in case.tool_calls if t.status == "success") <= 8
+
+
 def test_llm_failure_marks_section_incomplete(db, golden, users):
     g = _g(golden, "structuring")
     p = principal(users["USR-004"])

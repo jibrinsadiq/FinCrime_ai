@@ -43,7 +43,7 @@ def test_specialists_on_golden_cases(db, golden, users, env):
                 "recommendation": comp.recommendation,
                 "tokens": case.budget.input_tokens + case.budget.output_tokens,
                 "tool_calls": case.budget.tool_calls,
-                "errors": [e.message for e in case.errors],
+                "errors": [f"{e.where}: {e.message}" for e in case.errors],
             }
         )
     report = env / "live_day3_report.json"
@@ -53,7 +53,7 @@ def test_specialists_on_golden_cases(db, golden, users, env):
         + "\n".join(
             f"{r['case']} {r['pattern']:<22} complete={r['complete']!s:<5} "
             f"hit={r['typology_hit']!s:<5} rec={r['recommendation']} found={r['found']} "
-            f"tokens={r['tokens']}"
+            f"tokens={r['tokens']}" + "".join(f"\n    ! {e}" for e in r["errors"])
             for r in rows
         )
     )

@@ -38,7 +38,7 @@ packages = ["src/fincrime"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q -m 'not live'"
+addopts = "-q -m 'not live' -p no:cacheprovider"
 markers = ["live: calls the real LLM with your API key (run with: uv run pytest -m live)"]
 
 [tool.ruff]

@@ -2,7 +2,8 @@
 
     agent ──tool calls──► tools ──► agent ... ──submit_findings (valid)──► END
       │ no tool call                 │ invalid submission → errors returned, repair (max 2)
-      └► nudge (once) ──► agent      └ step / time budget reached → END, marked incomplete
+      └► nudge (once) ──► agent      └ step / time budget reached → finalize ──► tools
+                                       (one last turn where only submit_findings is offered)
 
 The agent can only call the tools on its allowlist plus `submit_findings`. Failures never crash
 the case: they are recorded and the agent's section is marked incomplete.
@@ -46,6 +47,17 @@ class AgentState(TypedDict):
     repairs: int
     nudges: int
     error: str | None
+    finalized: bool
+    last_errors: list[str]
+
+
+def _submit_tool(agent: str) -> StructuredTool:
+    return StructuredTool.from_function(
+        func=lambda **_: "",
+        name=SUBMIT,
+        args_schema=SUBMISSION_SCHEMAS[agent],
+        description="Submit your final findings. Call exactly once, when your investigation is complete.",
+    )
 
 
 def _lc_tools(agent: str) -> list[StructuredTool]:
@@ -55,15 +67,7 @@ def _lc_tools(agent: str) -> list[StructuredTool]:
         )
         for s in (TOOLS[n] for n in ALLOWLISTS[agent])
     ]
-    schema = SUBMISSION_SCHEMAS[agent]
-    tools.append(
-        StructuredTool.from_function(
-            func=lambda **_: "",
-            name=SUBMIT,
-            args_schema=schema,
-            description="Submit your final findings. Call exactly once, when your investigation is complete.",
-        )
-    )
+    tools.append(_submit_tool(agent))
     return tools
 
 
@@ -75,6 +79,8 @@ def run_agent(
     system, prompt_version = load_prompt(agent)
     ctx.prompt_version, ctx.model = prompt_version, model_name
     bound = llm.bind_tools(_lc_tools(agent))
+    # Used for the final turn when the budget runs out: the model may only submit.
+    submit_only = llm.bind_tools([_submit_tool(agent)], tool_choice=SUBMIT)
     schema = SUBMISSION_SCHEMAS[agent]
     deadline = time.monotonic() + settings.agent_timeout_seconds
     max_steps = settings.agent_max_steps + 3  # tool steps plus room to submit and repair
@@ -84,8 +90,9 @@ def run_agent(
     ]
 
     def agent_node(state: AgentState) -> dict[str, Any]:
+        model = submit_only if state["finalized"] else bound
         try:
-            resp = bound.invoke(state["messages"])
+            resp = model.invoke(state["messages"])
         except Exception as e:  # provider error after the client's own retries
             return {
                 "error": f"LLM call failed: {type(e).__name__}: {str(e)[:200]}",
@@ -100,7 +107,7 @@ def run_agent(
     def tools_node(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
         out: list[BaseMessage] = []
-        submission, repairs = None, state["repairs"]
+        submission, repairs, last_errors = None, state["repairs"], state["last_errors"]
         for tc in last.tool_calls:
             if tc["name"] == SUBMIT:
                 try:
@@ -110,6 +117,7 @@ def run_agent(
                     errors = [f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()[:8]]
                 if errors:
                     repairs += 1
+                    last_errors = errors
                     out.append(
                         ToolMessage(
                             content=json.dumps({"accepted": False, "errors": errors}), tool_call_id=tc["id"]
@@ -118,12 +126,32 @@ def run_agent(
                 else:
                     submission = sub.model_dump()
                     out.append(ToolMessage(content=json.dumps({"accepted": True}), tool_call_id=tc["id"]))
+            elif state["finalized"]:
+                out.append(
+                    ToolMessage(
+                        content=json.dumps({"error": f"budget used up; only {SUBMIT} is allowed now"}),
+                        tool_call_id=tc["id"],
+                    )
+                )
             else:
                 text = call_tool(ctx, tc["name"], tc["args"])
                 seen.append(text)
                 case.budget.tool_calls += 1
                 out.append(ToolMessage(content=text, tool_call_id=tc["id"]))
-        return {"messages": out, "submission": submission, "repairs": repairs}
+        return {"messages": out, "submission": submission, "repairs": repairs, "last_errors": last_errors}
+
+    def finalize_node(state: AgentState) -> dict[str, Any]:
+        return {
+            "messages": [
+                HumanMessage(
+                    content=(
+                        f"Your step/time budget is used up. Call {SUBMIT} now with the findings you have, "
+                        "citing only ids you have already seen. Lower your confidence if the work is partial."
+                    )
+                )
+            ],
+            "finalized": True,
+        }
 
     def nudge_node(state: AgentState) -> dict[str, Any]:
         return {
@@ -137,23 +165,31 @@ def run_agent(
         last = state["messages"][-1]
         if isinstance(last, AIMessage) and last.tool_calls:
             return "tools"
-        return "nudge" if state["nudges"] < 1 else END
+        if state["finalized"]:
+            return END
+        return "nudge" if state["nudges"] < 1 else "finalize"
 
     def after_tools(state: AgentState) -> str:
         if state["submission"] or state["repairs"] > 2:
             return END
         if state["steps"] >= max_steps or time.monotonic() > deadline:
-            return END
+            # One forced submit turn, plus one repair of it if needed.
+            if not state["finalized"]:
+                return "finalize"
+            if state["steps"] >= max_steps + 2:
+                return END
         return "agent"
 
     g = StateGraph(AgentState)
     g.add_node("agent", agent_node)
     g.add_node("tools", tools_node)
     g.add_node("nudge", nudge_node)
+    g.add_node("finalize", finalize_node)
     g.add_edge(START, "agent")
-    g.add_conditional_edges("agent", after_agent, ["tools", "nudge", END])
-    g.add_conditional_edges("tools", after_tools, ["agent", END])
+    g.add_conditional_edges("agent", after_agent, ["tools", "nudge", "finalize", END])
+    g.add_conditional_edges("tools", after_tools, ["agent", "finalize", END])
     g.add_edge("nudge", "agent")
+    g.add_edge("finalize", "agent")
     graph = g.compile()
 
     task = (
@@ -175,6 +211,8 @@ def run_agent(
             "repairs": 0,
             "nudges": 0,
             "error": None,
+            "finalized": False,
+            "last_errors": [],
         },
         {"recursion_limit": 4 * max_steps + 10},
     )
@@ -187,6 +225,8 @@ def run_agent(
             if state["repairs"] > 2
             else "no findings submitted within the step/time budget"
         )
+        if state["last_errors"]:
+            reason += "; last validation errors: " + " | ".join(state["last_errors"][:5])
         case.errors.append(ErrorRecord(where=agent, message=reason))
         finding = AgentFinding(
             agent=agent,
