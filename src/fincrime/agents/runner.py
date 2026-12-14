@@ -72,8 +72,21 @@ def _lc_tools(agent: str) -> list[StructuredTool]:
 
 
 def run_agent(
-    agent: str, ctx: ToolContext, llm: BaseChatModel, model_name: str | None = None
+    agent: str,
+    ctx: ToolContext,
+    llm: BaseChatModel,
+    model_name: str | None = None,
+    *,
+    instructions: str | None = None,
+    fallback: BaseChatModel | None = None,
+    fallback_name: str | None = None,
 ) -> AgentFinding:
+    """Run one specialist on the case.
+
+    `instructions` is an extra request from the Supervisor (a follow-up question) or from the
+    validator (issues to fix). `fallback` is a secondary model used for a turn when the primary
+    model still fails after the client's own retries (Day 4, decision D16).
+    """
     settings = get_settings()
     case = ctx.case
     system, prompt_version = load_prompt(agent)
@@ -81,6 +94,11 @@ def run_agent(
     bound = llm.bind_tools(_lc_tools(agent))
     # Used for the final turn when the budget runs out: the model may only submit.
     submit_only = llm.bind_tools([_submit_tool(agent)], tool_choice=SUBMIT)
+    fb_bound = fallback.bind_tools(_lc_tools(agent)) if fallback is not None else None
+    fb_submit_only = (
+        fallback.bind_tools([_submit_tool(agent)], tool_choice=SUBMIT) if fallback is not None else None
+    )
+    used_fallback = False
     schema = SUBMISSION_SCHEMAS[agent]
     deadline = time.monotonic() + settings.agent_timeout_seconds
     max_steps = settings.agent_max_steps + 3  # tool steps plus room to submit and repair
@@ -90,14 +108,26 @@ def run_agent(
     ]
 
     def agent_node(state: AgentState) -> dict[str, Any]:
+        nonlocal used_fallback
         model = submit_only if state["finalized"] else bound
         try:
             resp = model.invoke(state["messages"])
         except Exception as e:  # provider error after the client's own retries
-            return {
-                "error": f"LLM call failed: {type(e).__name__}: {str(e)[:200]}",
-                "steps": state["steps"] + 1,
-            }
+            failure = f"LLM call failed: {type(e).__name__}: {str(e)[:200]}"
+            if fb_bound is None:
+                return {"error": failure, "steps": state["steps"] + 1}
+            try:
+                resp = (fb_submit_only if state["finalized"] else fb_bound).invoke(state["messages"])
+            except Exception as e2:
+                return {
+                    "error": f"{failure}; fallback model also failed: {type(e2).__name__}: {str(e2)[:200]}",
+                    "steps": state["steps"] + 1,
+                }
+            if not used_fallback:
+                used_fallback = True
+                case.errors.append(
+                    ErrorRecord(where=agent, message=f"{failure}; switched to fallback model {fallback_name}")
+                )
         usage = getattr(resp, "usage_metadata", None) or {}
         case.budget.input_tokens += usage.get("input_tokens", 0)
         case.budget.output_tokens += usage.get("output_tokens", 0)
@@ -196,6 +226,12 @@ def run_agent(
         f"Investigate case {case.case_id}. Case data (from deterministic pre-processing, trusted):\n"
         f"<case_data>\n{json.dumps(case.brief(), indent=1, default=str)}\n</case_data>"
     )
+    if instructions:
+        seen.append(instructions)
+        task += (
+            "\nRequest for this run (from the supervisor or validator):\n"
+            f"<request>\n{instructions}\n</request>"
+        )
     if case.evidence:
         task += (
             "\nEvidence already gathered by other agents:\n<evidence>\n"
@@ -248,7 +284,7 @@ def run_agent(
             recommendation=sub.get("recommendation"),
             narrative=sub.get("narrative"),
             prompt_version=prompt_version,
-            model=model_name,
+            model=f"{model_name} (+fallback {fallback_name})" if used_fallback else model_name,
         )
         case.evidence.extend(finding.evidence)
     case.findings[agent] = finding

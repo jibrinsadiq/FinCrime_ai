@@ -39,3 +39,8 @@ Agents append; they do not overwrite each other's sections (reducers in LangGrap
 - State is versioned per checkpoint, enabling replay and audit ("what did the agent see when it decided?").
 - PII in state is stored encrypted at rest; traces store redacted copies.
 - Retention: case state kept per record-retention policy (e.g. 5+ years for AML records; to confirm with jurisdiction).
+
+## 5.4 As built on Day 4
+- The graph state stores the case as plain JSON: the pre-processed case (`base`) plus reducer fields for `findings` (merge by agent), `evidence`, `tool_calls`, `errors` and `plan` (append), `budget` (sum) and the tool-result cache (merge). `to_case()` rebuilds the `InvestigationCase` for each node.
+- Short-term case memory is the LangGraph SQLite checkpointer (`data/generated/<size>/checkpoints.db`), one thread per case. The case row in the main database is updated at the approval pause, at the end and on failure.
+- `InvestigationCase` gained `validation` and `human_decision`; `RoutingDecision` gained `source` (triage, llm, fallback_table, guard, validator) and `round`.

@@ -194,3 +194,17 @@ class IdempotencyKey(Base):
     request_hash: Mapped[str] = mapped_column(String)
     response_json: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class DeadLetter(Base):
+    """Cases the orchestrator could not finish after all fallbacks ("needs manual investigation")."""
+
+    __tablename__ = "dead_letters"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    case_id: Mapped[str] = mapped_column(String, index=True)
+    stage: Mapped[str] = mapped_column(String)  # graph node where it failed
+    error: Mapped[str] = mapped_column(Text)
+    resumable: Mapped[bool] = mapped_column(Boolean, default=True)  # True: `fincrime run --resume`
+    status: Mapped[str] = mapped_column(String, default="open")  # open | resolved
+    created_by: Mapped[str | None] = mapped_column(String, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)

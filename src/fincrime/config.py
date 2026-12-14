@@ -34,6 +34,12 @@ class Settings(BaseSettings):
     llm_max_retries: int = 3  # transient errors (429/5xx), exponential backoff inside the client
     agent_max_steps: int = 8  # tool calls per specialist invocation
     agent_timeout_seconds: float = 90.0
+    # Day 4: supervisor orchestration (decision D16)
+    llm_fallback_model: str | None = "gpt-4o-mini"  # secondary model when the primary keeps failing
+    supervisor_max_steps: int = 4  # supervisor decisions per case
+    supervisor_max_rounds: int = 2  # specialist rounds: the first plus at most one follow-up
+    case_token_budget: int = 250_000  # input + output tokens per case; over budget -> wrap up
+    case_timeout_seconds: float = 300.0  # wall clock per case; over time -> wrap up
 
     # Data
     data_size: Literal["small", "full"] = "small"

@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -27,12 +27,22 @@ from fincrime.auth.tokens import Principal, TokenError, jwks, validate_token
 from fincrime.config import get_settings
 from fincrime.db.models import Account, Alert, Case, Customer, IdempotencyKey, Transaction
 from fincrime.db.session import session_scope
+from fincrime.llm.client import LLMConfigError
+from fincrime.orchestrator import (
+    OrchestratorContext,
+    RunResult,
+    authorize,
+    get_run,
+    live_context,
+    stream_case,
+)
+from fincrime.orchestrator import run_case as orchestrate
 
-from .schemas import AlertOut, CaseCreate, CaseOut, CustomerOut, MeOut, TransactionOut
+from .schemas import AlertOut, CaseCreate, CaseOut, CustomerOut, MeOut, RunOut, TransactionOut
 
 app = FastAPI(
     title="FinCrime AI",
-    version="0.2.0",
+    version="0.4.0",
     description="Multi-agent financial crime investigation platform (synthetic data).",
 )
 bearer = HTTPBearer(auto_error=False)
@@ -262,3 +272,93 @@ def create_case(
     )
     _audit(db, p, "create_case", "success", params, body.alert_ids, case_id)  # commits everything
     return out
+
+
+# ----------------------------------------------------------------------------- Day 4: case runs
+ContextFactory = Callable[[Principal], OrchestratorContext]
+
+
+def get_orchestrator_context() -> ContextFactory:
+    """Real models from .env. Tests override this dependency with scripted mock models."""
+    return live_context
+
+
+def _run_out(case_id: str, res: RunResult) -> RunOut:
+    c = res.case
+    comp = c.findings.get("compliance_reporting") if c else None
+    return RunOut(
+        case_id=case_id,
+        status=res.status,
+        awaiting_approval=res.awaiting_approval,
+        next=res.next,
+        error=res.error,
+        risk=c.risk.model_dump() if c and c.risk else None,
+        routing=[d.model_dump(mode="json") for d in c.plan] if c else [],
+        findings={
+            k: {
+                "complete": f.complete,
+                "typologies": f.typologies,
+                "confidence": f.confidence,
+                "summary": f.summary,
+                "error": f.error,
+            }
+            for k, f in (c.findings.items() if c else [])
+        },
+        recommendation=comp.recommendation if comp else None,
+        narrative=comp.narrative if comp else None,
+        validation=c.validation.model_dump() if c and c.validation else None,
+        budget=c.budget.model_dump() if c else {},
+        errors=[f"{e.where}: {e.message}" for e in c.errors] if c else [],
+        events=res.events,
+    )
+
+
+def _authorize_run(db: Session, p: Principal, case_id: str, action: str) -> None:
+    try:
+        authorize(case_id, p, "start")
+    except policy.PermissionDenied as e:
+        _audit(db, p, action, "denied", {"case_id": case_id}, case_id=case_id)
+        raise Denied(str(e)) from e
+
+
+@app.post("/cases/{case_id}/run", response_model=RunOut)
+def run_case(
+    case_id: str,
+    p: User,
+    db: DB,
+    factory: Annotated[ContextFactory, Depends(get_orchestrator_context)],
+    fresh: bool = False,
+    stream: bool = False,
+) -> RunOut | StreamingResponse:
+    """Run the agents on a case: Supervisor, specialists, Compliance & Reporting, validation, then
+    pause for human approval. If an earlier run stopped part-way it is resumed; `fresh=true`
+    starts over. `stream=true` returns server-sent events, one per completed step."""
+    _authorize_run(db, p, case_id, "run_case")
+    try:
+        ctx = factory(p)
+    except LLMConfigError as e:
+        raise HTTPException(503, f"LLM not configured: {e}") from e
+    _audit(db, p, "run_case", "success", {"case_id": case_id, "fresh": fresh}, case_id=case_id)
+    if stream:
+
+        def events() -> Iterator[str]:
+            for ev in stream_case(case_id, ctx, fresh=fresh):
+                yield f"event: {ev['node']}\ndata: {json.dumps(ev, default=str)}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+    return _run_out(case_id, orchestrate(case_id, ctx, fresh=fresh))
+
+
+@app.get("/cases/{case_id}/run", response_model=RunOut)
+def get_case_run(case_id: str, p: User, db: DB) -> RunOut:
+    """Latest run state of a case (from the checkpoint store)."""
+    _require(db, p, "cases:read", "get_case_run", {"case_id": case_id})
+    case = db.get(Case, case_id)
+    if case is None or not policy.can_see_case(p, case):
+        _audit(db, p, "get_case_run", "denied", {"case_id": case_id}, case_id=case_id)
+        raise Denied("case not found or not permitted")
+    res = get_run(case_id)
+    if res is None:
+        raise HTTPException(404, "this case has not been run yet")
+    _audit(db, p, "get_case_run", "success", {"case_id": case_id}, case_id=case_id)
+    return _run_out(case_id, res)

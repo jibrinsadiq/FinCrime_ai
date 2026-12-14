@@ -50,6 +50,11 @@ class ToolContext:
     max_tool_calls: int = field(default_factory=lambda: get_settings().agent_max_steps)
     prompt_version: str | None = None
     model: str | None = None
+    first_call: int = -1  # index into case.tool_calls where this invocation started (per-run budget)
+
+    def __post_init__(self) -> None:
+        if self.first_call < 0:
+            self.first_call = len(self.case.tool_calls)
 
     @property
     def scope_customers(self) -> set[str]:
@@ -473,7 +478,9 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> str:
             json.dumps({"error": f"tool '{name}' is not allowed for {ctx.agent}"}),
             "not on allowlist",
         )
-    used = sum(1 for t in ctx.case.tool_calls if t.agent == ctx.agent and t.status != "cached")
+    used = sum(
+        1 for t in ctx.case.tool_calls[ctx.first_call :] if t.agent == ctx.agent and t.status != "cached"
+    )
     if used >= ctx.max_tool_calls:
         return finish(
             "error",
