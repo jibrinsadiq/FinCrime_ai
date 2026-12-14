@@ -15,6 +15,7 @@ from fincrime.db.models import Case, DeadLetter
 from fincrime.llm.client import MockChatModel
 from fincrime.orchestrator import OrchestratorContext, run_case
 from fincrime.orchestrator import supervisor as sup
+from fincrime.orchestrator.graph import _subjects
 from fincrime.services.preprocess import preprocess
 from tests.helpers import principal, scripted
 
@@ -135,12 +136,12 @@ def test_routing_table_accuracy_on_golden_set(db, golden, users):
     hits = []
     for g in golden:
         case = preprocess(db, p, g["case_id"])
-        d = sup.triage(case) or sup.routing_table(case, 0, Counter())
+        d = sup.triage(case) or sup.routing_table(case, 0, Counter(), _subjects(db, p, case))
         chosen = {a for a in d.next if a != "FINISH"} | {"compliance_reporting"}
         hits.append(chosen == set(g["expected_agents"]))
     accuracy = sum(hits) / len(hits)
     print(f"\nrouting table accuracy: {sum(hits)}/{len(hits)} = {accuracy:.0%}")
-    assert accuracy >= 0.9
+    assert accuracy == 1.0
 
 
 def test_triage_skips_specialists_when_no_signals(db, golden, users):

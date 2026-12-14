@@ -23,6 +23,27 @@ from fincrime.case.state import InvestigationCase, RoutingDecision
 SPECIALISTS = ("investigator", "kyc_screening")
 ROUTE_TOOL = "route_to_agent"
 MAX_RUNS_PER_SPECIALIST = 2
+# Occupations with low declared income: business-like volumes on these profiles are a KYC question.
+LOW_INCOME_OCCUPATIONS = ("student", "unemployed", "retired", "homemaker", "carer")
+
+
+def kyc_reasons(case: InvestigationCase, subjects: list[dict[str, Any]] | None = None) -> list[str]:
+    """Deterministic signals that call for KYC & Screening (shared by the table and the prompt)."""
+    d = case.deterministic
+    why = []
+    if d.screening_hits:
+        why.append("screening hits")
+    if any(s.get("is_pep") for s in subjects or []):
+        why.append("PEP subject")
+    if any(h.rule_id.startswith("R6") for h in d.rule_hits):
+        why.append("fan-in/fan-out rule hit")
+    if len(case.subject_customer_ids) >= 3:
+        why.append(f"{len(case.subject_customer_ids)} related subjects")
+    if any(h.rule_id.startswith("R5") for h in d.rule_hits) and any(
+        any(w in (s.get("occupation") or "").lower() for w in LOW_INCOME_OCCUPATIONS) for s in subjects or []
+    ):
+        why.append("profile deviation on a low-income profile")
+    return why
 
 
 class RouteToAgent(BaseModel):
@@ -74,22 +95,19 @@ def triage(case: InvestigationCase) -> RoutingDecision | None:
 
 
 # ----------------------------------------------------------------------------- routing table (fallback)
-def routing_table(case: InvestigationCase, round_: int, runs: Counter[str]) -> RoutingDecision:
+def routing_table(
+    case: InvestigationCase,
+    round_: int,
+    runs: Counter[str],
+    subjects: list[dict[str, Any]] | None = None,
+) -> RoutingDecision:
     """Deterministic fallback route. Round 1: the investigator always (every alert is about money
-    movement); KYC & Screening when there is a screening hit, a fan-in/fan-out (mule) rule hit or a
-    network of 3+ related subjects. Later rounds: FINISH."""
+    movement); KYC & Screening when `kyc_reasons` finds a signal. Later rounds: FINISH."""
     if round_ > 0:
         return RoutingDecision(
             next=["FINISH"], reason="Routing table: specialists have reported.", source="fallback_table"
         )
-    d = case.deterministic
-    why = []
-    if d.screening_hits:
-        why.append("screening hits")
-    if any(h.rule_id.startswith("R6") for h in d.rule_hits):
-        why.append("fan-in/fan-out rule hit")
-    if len(case.subject_customer_ids) >= 3:
-        why.append(f"{len(case.subject_customer_ids)} related subjects")
+    why = kyc_reasons(case, subjects)
     nxt = ["investigator"] + (["kyc_screening"] if why else [])
     nxt = [a for a in nxt if runs[a] < MAX_RUNS_PER_SPECIALIST] or ["FINISH"]
     reason = "Routing table: money movement to the investigator" + (
@@ -125,6 +143,7 @@ def supervisor_view(
 ) -> str:
     brief = case.brief()
     brief["subjects"] = subjects
+    brief["kyc_signals"] = kyc_reasons(case, subjects)
     brief["round"] = round_ + 1
     brief["specialist_runs"] = dict(runs)
     brief["incomplete_sections"] = [k for k, f in case.findings.items() if not f.complete]
@@ -155,7 +174,7 @@ def llm_route(
             resp = model.invoke(messages)
         except Exception as e:  # provider error after the client's retries (and fallback model)
             return Route(
-                decision=routing_table(case, round_, runs),
+                decision=routing_table(case, round_, runs, subjects),
                 tokens=(tin, tout),
                 error=f"supervisor LLM failed: {type(e).__name__}: {str(e)[:200]}",
             )
@@ -199,6 +218,6 @@ def llm_route(
             )
         else:
             messages.append(HumanMessage(content=f"Invalid answer: {errors}. Call {ROUTE_TOOL} now."))
-    fallback = routing_table(case, round_, runs)
+    fallback = routing_table(case, round_, runs, subjects)
     fallback.round = round_
     return Route(decision=fallback, tokens=(tin, tout), error=f"invalid supervisor output: {errors}")

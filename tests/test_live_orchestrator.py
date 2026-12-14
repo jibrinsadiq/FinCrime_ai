@@ -39,11 +39,12 @@ def test_supervisor_routing_accuracy_live(db, golden, users, env):
         case = preprocess(db, p, g["case_id"])
         decision = sup.triage(case)
         error = None
+        subjects = _subjects(db, p, case)
         if decision is None:
-            route = sup.llm_route(case, llm, _subjects(db, p, case), 0, Counter())
+            route = sup.llm_route(case, llm, subjects, 0, Counter())
             decision, error = route.decision, route.error
         chosen = sorted({a for a in decision.next if a != "FINISH"} | {"compliance_reporting"})
-        table = sup.routing_table(case, 0, Counter())
+        table = sup.routing_table(case, 0, Counter(), subjects)
         table_set = sorted({a for a in table.next if a != "FINISH"} | {"compliance_reporting"})
         expected = sorted(g["expected_agents"])
         rows.append(
@@ -73,7 +74,7 @@ def test_supervisor_routing_accuracy_live(db, golden, users, env):
             + ("" if r["llm_ok"] else f"\n     reason: {r['reason'][:220]}")
         )
     print(f"\nSupervisor (LLM) routing accuracy: {llm_acc:.0%}   routing table: {table_acc:.0%}")
-    assert llm_acc >= 0.8
+    assert llm_acc >= 0.9
 
 
 @pytest.mark.live
