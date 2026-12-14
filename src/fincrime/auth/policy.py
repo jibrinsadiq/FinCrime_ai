@@ -11,13 +11,21 @@ from typing import Any
 from fincrime.auth.tokens import Principal
 
 ROLE_PERMISSIONS: dict[str, set[str]] = {
-    "analyst_l1": {"customers:read", "transactions:read", "alerts:read", "cases:read", "cases:create"},
+    "analyst_l1": {
+        "customers:read",
+        "transactions:read",
+        "alerts:read",
+        "cases:read",
+        "cases:create",
+        "cases:investigate",
+    },
     "analyst_l2": {
         "customers:read",
         "transactions:read",
         "alerts:read",
         "cases:read",
         "cases:create",
+        "cases:investigate",
         "cases:decide",
     },
     "mlro": {
@@ -26,6 +34,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "alerts:read",
         "cases:read",
         "cases:create",
+        "cases:investigate",
         "cases:decide",
         "sar:approve",
         "audit:read",

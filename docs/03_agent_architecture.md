@@ -78,3 +78,25 @@ Alternatives considered: Microsoft AutoGen / Semantic Kernel (good Azure fit, le
 - The report is rendered deterministically from the Compliance & Reporting submission (full report on Day 6), so `render_report` is not an agent tool.
 - Tools also enforce **case scoping**: an agent can only query the case's subjects, their accounts and linked parties from the graph.
 - Budgets: 8 tool calls per agent, 90 s per agent, 30 s per LLM call with 3 client retries; a nudge if the model stops without submitting. Failures mark the agent's section incomplete instead of failing the case.
+
+## 3.8 As built on Day 4
+Code: `src/fincrime/orchestrator/` (`supervisor.py`, `graph.py`, `run.py`), prompt `prompts/supervisor.md`.
+
+```
+preprocess ─► triage ─┬──────────────────────────────► compliance_reporting ─► validate ─┬► prepare_approval
+                      └► supervisor ─┬► investigator ──┐          ▲   one repair pass  │   human_approval (interrupt)
+                           ▲         └► kyc_screening ─┤          └────────────────────┤   finalise
+                           └───────────────────────────┘                               └► dead_letter
+                      supervisor ─FINISH─► compliance_reporting
+```
+- **Supervisor:** one forced `route_to_agent` call per step, validated by Pydantic (`next` ∈ investigator | kyc_screening | FINISH, FINISH alone, max 2 runs per specialist), with an optional follow-up question per specialist. Invalid output gets one retry with the errors; then the deterministic routing table decides. A provider failure tries the secondary model first.
+- **Routing table (fallback):** investigator always; KYC & Screening when there is a screening hit, an R6 fan-in/fan-out hit or 3+ related subjects. 25/27 (93%) of the small golden cases; the 2 misses are profile-mismatch cases that look like clean R5-only alerts.
+- **Triage:** no rule, screening or graph signal and a low risk score → straight to Compliance & Reporting.
+- **Parallel fan-out:** when both specialists are chosen they run in the same graph step (separate threads and DB sessions) and join at the Supervisor. Shared lists (evidence, tool calls, errors, plan) use LangGraph reducers so parallel agents append rather than overwrite. Audit writes are serialised so the hash chain never forks.
+- **Rounds and budgets:** at most 2 specialist rounds (the first plus one follow-up), 4 Supervisor steps, 250k tokens and 300 s of agent time per case; a guard sends the case on to Compliance & Reporting and the validator warns the human. Each specialist run gets its own 8-call tool budget; repeated tool calls are served from the per-case cache (idempotency keys).
+- **Retries:** OpenAI client retries (3, exponential backoff) inside each LLM call; LangGraph `RetryPolicy` (3 attempts, backoff with jitter) on nodes for transient DB/connection errors.
+- **Fallbacks:** secondary model `gpt-4o-mini` for any agent turn whose primary call fails; routing table for the Supervisor; incomplete specialist sections are flagged, not dropped; a follow-up run that fails keeps the earlier findings.
+- **Validator:** report complete with recommendation and narrative; a strong sanctions match (score ≥ 95) or a high risk score cannot be closed as a false positive without a repair pass; typologies not raised by any specialist and incomplete sections become warnings. One repair pass back to Compliance & Reporting; if the report is still missing, the case goes to the dead-letter queue, otherwise to the human with the issues flagged.
+- **Checkpointing and resume:** `SqliteSaver` in `checkpoints.db` next to the data, thread id = case id, synchronous checkpoint after every step. A crashed run is put in the dead-letter queue as resumable; `fincrime run --resume` (or running the case again) continues from the last completed step, and finished steps and parallel results already saved are not repeated.
+- **Human approval:** `interrupt()` pauses the graph with status `awaiting_approval`; `fincrime decide` resumes it (approve → closed / escalated / sar_drafted by recommendation; reject or more info → back to the analyst). The decision API, role checks and four-eyes rule come on Day 7.
+- **API:** `POST /cases/{id}/run` (sync JSON, or `?stream=true` for server-sent events, one per step; `?fresh=true` to start over) and `GET /cases/{id}/run` (latest state). New permission `cases:investigate` (L1, L2, MLRO; not auditors or admins).

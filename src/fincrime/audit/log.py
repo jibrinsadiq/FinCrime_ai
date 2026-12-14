@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,6 +18,8 @@ from sqlalchemy.orm import Session
 from fincrime.db.models import AuditLog
 
 GENESIS = "0" * 64
+# Agents can run in parallel threads (Day 4). Appends are serialised so the chain never forks.
+_CHAIN_LOCK = threading.RLock()
 _FIELDS = (
     "ts",
     "actor_type",
@@ -61,27 +64,28 @@ def record(
     trace_id: str | None = None,
     commit: bool = True,
 ) -> AuditLog:
-    last = session.scalars(select(AuditLog).order_by(AuditLog.audit_id.desc()).limit(1)).first()
-    values = dict(
-        ts=datetime.now(UTC).replace(tzinfo=None, microsecond=0),
-        actor_type=actor_type,
-        actor_id=actor_id,
-        on_behalf_of=on_behalf_of,
-        action=action,
-        tool=tool,
-        params_hash=params_hash(params) if params is not None else None,
-        case_id=case_id,
-        resource_ids=resource_ids or [],
-        outcome=outcome,
-        model=model,
-        prompt_version=prompt_version,
-        trace_id=trace_id,
-        prev_hash=last.hash if last else GENESIS,
-    )
-    row = AuditLog(**values, hash=_row_hash(values))
-    session.add(row)
-    if commit:
-        session.commit()
+    with _CHAIN_LOCK:
+        last = session.scalars(select(AuditLog).order_by(AuditLog.audit_id.desc()).limit(1)).first()
+        values = dict(
+            ts=datetime.now(UTC).replace(tzinfo=None, microsecond=0),
+            actor_type=actor_type,
+            actor_id=actor_id,
+            on_behalf_of=on_behalf_of,
+            action=action,
+            tool=tool,
+            params_hash=params_hash(params) if params is not None else None,
+            case_id=case_id,
+            resource_ids=resource_ids or [],
+            outcome=outcome,
+            model=model,
+            prompt_version=prompt_version,
+            trace_id=trace_id,
+            prev_hash=last.hash if last else GENESIS,
+        )
+        row = AuditLog(**values, hash=_row_hash(values))
+        session.add(row)
+        if commit:
+            session.commit()
     return row
 
 

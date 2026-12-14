@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -80,3 +81,20 @@ class MeOut(BaseModel):
     pii_access: bool
     pep_clearance: bool
     permissions: list[str]
+
+
+class RunOut(BaseModel):
+    case_id: str
+    status: str
+    awaiting_approval: bool
+    next: list[str] = []
+    error: str | None = None
+    risk: dict[str, Any] | None = None
+    routing: list[dict[str, Any]] = []
+    findings: dict[str, dict[str, Any]] = {}
+    recommendation: str | None = None
+    narrative: dict[str, str] | None = None
+    validation: dict[str, Any] | None = None
+    budget: dict[str, Any] = {}
+    errors: list[str] = []
+    events: list[dict[str, Any]] = []

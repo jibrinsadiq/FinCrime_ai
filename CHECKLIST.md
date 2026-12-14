@@ -96,19 +96,20 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 ## Day 4: Supervisor Orchestration
 
 ### Supervisor & LangGraph flow
-- [ ] 4.1 Agent 1: Supervisor with structured routing output
-- [ ] 4.2 LangGraph graph: preprocess → triage → supervisor → specialists → compliance & reporting → validate → approval → finalise
-- [ ] 4.3 Parallel fan-out for Investigator + KYC & Screening
+- [x] 4.1 Agent 1: Supervisor with structured routing output
+- [x] 4.2 LangGraph graph: preprocess → triage → supervisor → specialists → compliance & reporting → validate → approval → finalise
+- [x] 4.3 Parallel fan-out for Investigator + KYC & Screening
 
 ### Reliability (retries, fallbacks, checkpoints)
-- [ ] 4.4 Retries with backoff, timeouts, budgets (steps, tokens, time)
-- [ ] 4.5 Fallbacks: secondary model, deterministic routing table, dead-letter queue
-- [ ] 4.6 SQLite checkpointer; resume a crashed case
+- [x] 4.4 Retries with backoff, timeouts, budgets (steps, tokens, time)
+- [x] 4.5 Fallbacks: secondary model, deterministic routing table, dead-letter queue
+- [x] 4.6 SQLite checkpointer; resume a crashed case
 
 ### API, routing check & wrap-up
-- [ ] 4.7 `/cases/{id}/run` endpoint (sync + streaming status)
-- [ ] 4.8 Routing accuracy check on golden set
-- [ ] 4.9 Update PROGRESS.md
+> note: live routing run pending on PC
+- [x] 4.7 `/cases/{id}/run` endpoint (sync + streaming status)
+- [~] 4.8 Routing accuracy check on golden set (routing table 25/27 = 93% in mock tests; live Supervisor run pending)
+- [x] 4.9 Update PROGRESS.md
 
 ---
 
@@ -237,3 +238,4 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | pyproject.toml · uv.lock | dependencies (uv) |
 | src/fincrime/agents/ · tools/ · services/ | Day 3 agents, tool registry, rules/screening/graph |
 | prompts/ | versioned agent prompts |
+| src/fincrime/orchestrator/ | Day 4 Supervisor graph, checkpoints, run/resume |

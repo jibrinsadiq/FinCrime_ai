@@ -10,29 +10,28 @@ Update this file at the end of every working day: tick what was achieved, move a
 Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.py --write` to refresh this block (or use `tools/status_template.xlsx`).
 
 <!-- STATUS:START -->
-_Last generated: 2026-12-13 by `tools/status.py`_
+_Last generated: 2026-12-14 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 47/105 (45%)
+OVERALL PROJECT STATUS ..................... 55/105 (52%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
   Day 3  Specialist Agents ................. 12/12  ✅
-  Day 4  Supervisor Orchestration ..........  0/9
+  Day 4  Supervisor Orchestration ..........  8/9  ⏳ (live routing run pending on PC)
   Day 5  Hybrid RAG ........................  0/12
   Day 6  XGBoost Risk + Reports ............  0/9
   Day 7  Governance, Eval, Approval ........  0/11
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 3: SPECIALIST AGENTS ................... 12/12 (100%)
-  LLM client, state & tool registry ........ 3/3  ✅
-  Deterministic services ................... 3/3  ✅
-  Specialist agents ........................ 4/4  ✅
-  Testing & wrap-up ........................ 2/2  ✅
+DAY 4: SUPERVISOR ORCHESTRATION ............ 8/9 (89%)
+  Supervisor & LangGraph flow .............. 3/3  ✅
+  Reliability (retries, fallbacks, checkpoints) .. 3/3  ✅
+  API, routing check & wrap-up ............. 2/3  ⏳ live routing run pending on PC
 
-  Remaining: none, Day 3 complete
-  Overall project: 47/105 (45%)
+  Remaining: 4.8 Routing accuracy check on golden set (routing table 25/27 = 93% in mock tests; live Supervisor run pending)
+  Overall project: 55/105 (52%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -48,6 +47,7 @@ DAY 3: SPECIALIST AGENTS ................... 12/12 (100%)
     pyproject.toml · uv.lock         dependencies (uv)
     src/fincrime/agents/ · tools/ · services/ Day 3 agents, tool registry, rules/screening/graph
     prompts/                         versioned agent prompts
+    src/fincrime/orchestrator/       Day 4 Supervisor graph, checkpoints, run/resume
 ```
 <!-- STATUS:END -->
 
@@ -158,26 +158,32 @@ LangChain ChatOpenAI behind `get_chat_model()` · bounded LangGraph tool-calling
 ---
 
 ## Day 4: Supervisor Orchestration
-**Date:**
+**Date:** 2026-12-14
 
 ### Goal
 A LangGraph supervisor that routes cases to the right agents, merges findings and handles failures.
 
-### Planned
-- [ ] LangGraph state graph with supervisor node and agent nodes
-- [ ] Deterministic triage + LLM routing; routing logged per step
-- [ ] Retries with backoff, timeouts, idempotency keys, fallbacks, max-step guard
-- [ ] Checkpointing (SQLite locally) so cases resume after failure
-- [ ] Routing accuracy check against golden dataset
+### Decisions (D16)
+LLM Supervisor with strict structured routing, one retry, then a routing table · parallel Investigator + KYC with one follow-up round · validator with one repair pass · approval `interrupt()` · SQLite checkpointer in `checkpoints.db` · secondary model `gpt-4o-mini` + dead-letter table · `POST /cases/{id}/run` (JSON or SSE) · mock routing test on all golden cases + opt-in live Supervisor run.
 
 ### Achieved
--
+- [x] Agent 1, the Supervisor (`prompts/supervisor.md` v1.0): forced `route_to_agent` call validated by Pydantic, follow-up questions per specialist, every decision logged in the case plan and the audit log with its source (triage, llm, fallback_table, guard, validator)
+- [x] LangGraph graph: preprocess → triage → supervisor → Investigator + KYC in parallel → supervisor → Compliance & Reporting → validate → approval pause → finalise (or dead-letter)
+- [x] Parallel fan-out with reducers for the shared case; audit hash chain stays valid with parallel agents
+- [x] Guards: 4 Supervisor steps, 2 specialist rounds, 2 runs per specialist, 250k tokens and 300 s per case; per-run tool budget; cached repeat tool calls
+- [x] Retries: client retries with backoff for LLM calls, LangGraph retry policy for transient DB errors
+- [x] Fallbacks: secondary model `gpt-4o-mini`, deterministic routing table, dead-letter queue (`fincrime dead-letters`)
+- [x] SQLite checkpointer: a crashed case resumes from the last completed step without repeating finished agents
+- [x] `POST /cases/{id}/run` (sync or `?stream=true` server-sent events) and `GET /cases/{id}/run`; CLI `fincrime run`, `fincrime decide`
+- [~] Routing accuracy: routing table 25/27 (93%) on the small golden set in the mock tests; live Supervisor run on the PC still to do
+- [x] 58 tests passing (15 new, mock LLM)
 
 ### Remaining
--
+- [ ] Live run on the PC: `git pull; uv sync; uv run pytest -m live -s tests/test_live_orchestrator.py` (Supervisor routing on 27 cases, then the full graph on 2 cases)
 
 ### Blockers / Notes
--
+- The 2 routing-table misses are profile-mismatch cases (only an R5 deviation hit, like the clean cases). The LLM Supervisor sees the customer's occupation and segment, so it may do better; the live run will tell.
+- Approve / reject works through the CLI only for now; the decision API, role checks and four-eyes rule are Day 7.
 
 ---
 

@@ -102,6 +102,21 @@ class AgentFinding(BaseModel):
 class RoutingDecision(BaseModel):
     next: list[str]
     reason: str
+    source: Literal["triage", "llm", "fallback_table", "guard", "validator"] = "llm"
+    round: int = 0
+    at: datetime = Field(default_factory=_now)
+
+
+class ValidationResult(BaseModel):
+    passed: bool
+    issues: list[str] = []  # must be fixed (one repair pass), otherwise flagged to the human
+    warnings: list[str] = []  # shown to the human, no repair
+
+
+class HumanDecision(BaseModel):
+    decision: Literal["approve", "reject", "more_info"]
+    user_id: str
+    reason: str = ""
     at: datetime = Field(default_factory=_now)
 
 
@@ -143,6 +158,8 @@ class InvestigationCase(BaseModel):
     findings: dict[str, AgentFinding] = {}
     evidence: list[EvidenceItem] = []
     report: dict[str, Any] | None = None
+    validation: ValidationResult | None = None
+    human_decision: HumanDecision | None = None
     tool_calls: list[ToolCallRecord] = []
     budget: BudgetUsage = Field(default_factory=BudgetUsage)
     errors: list[ErrorRecord] = []

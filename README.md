@@ -14,6 +14,9 @@ uv run fincrime generate             # small synthetic dataset + golden cases (a
 uv run fincrime users                # mock users (roles, region, PII and PEP access)
 uv run fincrime token USR-003        # access token for a user
 uv run fincrime serve                # API on http://127.0.0.1:8000  (docs at /docs)
+uv run fincrime run CASE-00011       # Day 4: Supervisor + agents, step by step (needs OPENAI_API_KEY)
+uv run fincrime decide CASE-00011 approve --reason "agree"   # answer the approval pause
+uv run fincrime dead-letters         # cases that need manual investigation
 uv run pytest                        # tests
 uv run ruff check src tests          # lint
 ```
@@ -21,6 +24,7 @@ uv run ruff check src tests          # lint
 Call the API with the token, for example:
 ```bash
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/alerts
+curl -X POST -H "Authorization: Bearer <token>" "http://127.0.0.1:8000/cases/CASE-00011/run?stream=true"
 ```
 
 ## Code layout
