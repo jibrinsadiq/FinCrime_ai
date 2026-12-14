@@ -13,25 +13,35 @@ Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.p
 _Last generated: 2026-12-14 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 55/105 (52%)
+OVERALL PROJECT STATUS ..................... 56/105 (53%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
   Day 3  Specialist Agents ................. 12/12  ✅
-  Day 4  Supervisor Orchestration ..........  8/9  ⏳ (live re-run with prompt v1.1 pending)
+  Day 4  Supervisor Orchestration ..........  9/9  ✅
   Day 5  Hybrid RAG ........................  0/12
   Day 6  XGBoost Risk + Reports ............  0/9
   Day 7  Governance, Eval, Approval ........  0/11
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 4: SUPERVISOR ORCHESTRATION ............ 8/9 (89%)
-  Supervisor & LangGraph flow .............. 3/3  ✅
-  Reliability (retries, fallbacks, checkpoints) .. 3/3  ✅
-  API, routing check & wrap-up ............. 2/3  ⏳ live re-run with prompt v1.1 pending
+DAY 5: HYBRID RAG .......................... 0/12 (0%)
+  Corpus & indexing ........................ 0/4
+  Retrieval (hybrid, rerank, ACL, GraphRAG) .. 0/4
+  Citations & agent integration ............ 0/2
+  Retrieval evaluation & wrap-up ........... 0/2
 
-  Remaining: 4.8 Routing accuracy check on golden set (table 27/27; live v1.0 37%, prompt v1.1 re-run pending)
-  Overall project: 55/105 (52%)
+  Remaining:
+    - 5.1 Corpus: FATF typologies/recommendations (public), synthetic policy, past cases
+    - 5.2 Qdrant in Docker; collection with ACL payload fields
+    - 5.3 Structure-aware chunking + metadata
+    - 5.4 Embeddings + indexing job
+    - 5.5 BM25 + vector hybrid search with RRF fusion
+    - 5.6 Reranker
+    - 5.7 ACL pre-filter from user token claims
+    - 5.8 GraphRAG: entity linking + neighbourhood context
+    + 4 more (see CHECKLIST.md)
+  Overall project: 56/105 (53%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -175,14 +185,21 @@ LLM Supervisor with strict structured routing, one retry, then a routing table �
 - [x] Fallbacks: secondary model `gpt-4o-mini`, deterministic routing table, dead-letter queue (`fincrime dead-letters`)
 - [x] SQLite checkpointer: a crashed case resumes from the last completed step without repeating finished agents
 - [x] `POST /cases/{id}/run` (sync or `?stream=true` server-sent events) and `GET /cases/{id}/run`; CLI `fincrime run`, `fincrime decide`
-- [~] Routing accuracy: first live run (prompt v1.0) 37%, because the Supervisor sent KYC & Screening on every case; full graph live run passed on CASE-00011 (escalate_l2) and the prompt-injected clean CASE-00025 (close_false_positive), about 52 s and 40–50k tokens each. Fixed with prompt v1.1 and a shared `kyc_signals` list; routing table now 27/27. Live re-run pending
+- [x] Routing accuracy: first live run (prompt v1.0) 37%, because the Supervisor sent KYC & Screening on every case. Fixed with prompt v1.1 and a shared `kyc_signals` list. Live re-run on the PC: **27/27 (100%)** for the LLM Supervisor and the routing table
+- [x] Full graph live (gpt-4.1-mini), both paused for approval with validation passed:
+
+  | Case | Pattern | Route | Recommendation | Tokens | Time |
+  |---|---|---|---|---|---|
+  | CASE-00011 | sanctions_exposure | INV + KYC in parallel → FINISH | draft_sar | 62k | 83 s |
+  | CASE-00025 | none (prompt-injection decoy) | INV → FINISH | close_false_positive | 33k | 46 s |
 - [x] 58 tests passing (15 new, mock LLM)
 
 ### Remaining
-- [ ] Live run on the PC: `git pull; uv sync; uv run pytest -m live -s tests/test_live_orchestrator.py` (Supervisor routing on 27 cases, then the full graph on 2 cases)
+- None. Day 4 complete.
 
 ### Blockers / Notes
 - Profile-mismatch cases differ from clean R5 alerts only by the low-income occupation (student), so that is now an explicit KYC signal.
+- `profile_mismatch` is still over-flagged by the specialists (seen again on both live cases); Day 7 evaluation item.
 - Approve / reject works through the CLI only for now; the decision API, role checks and four-eyes rule are Day 7.
 
 ---
