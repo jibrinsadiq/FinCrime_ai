@@ -106,9 +106,9 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 - [x] 4.6 SQLite checkpointer; resume a crashed case
 
 ### API, routing check & wrap-up
-> note: live routing run pending on PC
+> note: live re-run with prompt v1.1 pending
 - [x] 4.7 `/cases/{id}/run` endpoint (sync + streaming status)
-- [~] 4.8 Routing accuracy check on golden set (routing table 25/27 = 93% in mock tests; live Supervisor run pending)
+- [~] 4.8 Routing accuracy check on golden set (table 27/27; live v1.0 37%, prompt v1.1 re-run pending)
 - [x] 4.9 Update PROGRESS.md
 
 ---

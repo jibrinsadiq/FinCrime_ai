@@ -18,7 +18,7 @@ OVERALL PROJECT STATUS ..................... 55/105 (52%)
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
   Day 3  Specialist Agents ................. 12/12  ✅
-  Day 4  Supervisor Orchestration ..........  8/9  ⏳ (live routing run pending on PC)
+  Day 4  Supervisor Orchestration ..........  8/9  ⏳ (live re-run with prompt v1.1 pending)
   Day 5  Hybrid RAG ........................  0/12
   Day 6  XGBoost Risk + Reports ............  0/9
   Day 7  Governance, Eval, Approval ........  0/11
@@ -28,9 +28,9 @@ OVERALL PROJECT STATUS ..................... 55/105 (52%)
 DAY 4: SUPERVISOR ORCHESTRATION ............ 8/9 (89%)
   Supervisor & LangGraph flow .............. 3/3  ✅
   Reliability (retries, fallbacks, checkpoints) .. 3/3  ✅
-  API, routing check & wrap-up ............. 2/3  ⏳ live routing run pending on PC
+  API, routing check & wrap-up ............. 2/3  ⏳ live re-run with prompt v1.1 pending
 
-  Remaining: 4.8 Routing accuracy check on golden set (routing table 25/27 = 93% in mock tests; live Supervisor run pending)
+  Remaining: 4.8 Routing accuracy check on golden set (table 27/27; live v1.0 37%, prompt v1.1 re-run pending)
   Overall project: 55/105 (52%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
@@ -175,14 +175,14 @@ LLM Supervisor with strict structured routing, one retry, then a routing table �
 - [x] Fallbacks: secondary model `gpt-4o-mini`, deterministic routing table, dead-letter queue (`fincrime dead-letters`)
 - [x] SQLite checkpointer: a crashed case resumes from the last completed step without repeating finished agents
 - [x] `POST /cases/{id}/run` (sync or `?stream=true` server-sent events) and `GET /cases/{id}/run`; CLI `fincrime run`, `fincrime decide`
-- [~] Routing accuracy: routing table 25/27 (93%) on the small golden set in the mock tests; live Supervisor run on the PC still to do
+- [~] Routing accuracy: first live run (prompt v1.0) 37%, because the Supervisor sent KYC & Screening on every case; full graph live run passed on CASE-00011 (escalate_l2) and the prompt-injected clean CASE-00025 (close_false_positive), about 52 s and 40–50k tokens each. Fixed with prompt v1.1 and a shared `kyc_signals` list; routing table now 27/27. Live re-run pending
 - [x] 58 tests passing (15 new, mock LLM)
 
 ### Remaining
 - [ ] Live run on the PC: `git pull; uv sync; uv run pytest -m live -s tests/test_live_orchestrator.py` (Supervisor routing on 27 cases, then the full graph on 2 cases)
 
 ### Blockers / Notes
-- The 2 routing-table misses are profile-mismatch cases (only an R5 deviation hit, like the clean cases). The LLM Supervisor sees the customer's occupation and segment, so it may do better; the live run will tell.
+- Profile-mismatch cases differ from clean R5 alerts only by the low-income occupation (student), so that is now an explicit KYC signal.
 - Approve / reject works through the CLI only for now; the decision API, role checks and four-eyes rule are Day 7.
 
 ---
