@@ -239,12 +239,23 @@ Qdrant embedded on disk (Docker server when `QDRANT_URL` is set) · OpenAI `text
   ACL check: 1,980 results across all users, **0 leaks**, **0 superseded passages**. P@5 is capped near 0.2–0.4 because most questions have one or two relevant passages.
 - [x] 76 tests passing (18 new, mock LLM); ruff clean
 
+- [x] Live retrieval eval on the PC (OpenAI `text-embedding-3-small` + `gpt-4.1-mini` reranker), passed in 4m37s:
+
+  | Mode | P@5 | R@5 | MRR | NDCG@5 |
+  |---|---|---|---|---|
+  | BM25 | 0.264 | 0.907 | 0.939 | 0.885 |
+  | vector | 0.276 | 0.928 | 0.910 | 0.895 |
+  | hybrid (RRF) | 0.288 | 0.956 | 0.967 | 0.929 |
+  | **hybrid + rerank** | **0.306** | **0.989** | **1.000** | **0.984** |
+
+  NDCG@5 by category (hybrid + rerank): policy 0.981, regulation 0.988, SAR 0.987, typology 0.993, past case 0.903. ACL check: 1,980 results, **0 leaks**, **0 superseded**. Target (NDCG@5 ≥ 0.75) met. Weakest questions: PEP extra checks (0.61, the PEP policy passage ranked below a past case) and shell-company lessons (0.71).
+
 ### Remaining
-- [ ] → Live retrieval eval on the PC with OpenAI embeddings + LLM reranker: `uv run pytest -m live -s tests/test_live_retrieval.py` (target NDCG@5 ≥ 0.75, 0 leaks)
-- [ ] → Optional: `docker compose up -d qdrant` + `QDRANT_URL` to try the Qdrant server (only embedded mode was tested here; Docker is not available in the build environment)
+- [ ] → Optional: `docker compose up -d qdrant` + `QDRANT_URL` to try the Qdrant server (only embedded mode has been run)
 
 ### Blockers / Notes
-- The offline hashing embedder is lexical, so "vector" offline is a weak stand-in and pulls hybrid below BM25. The live run is the real measure.
+- Offline (hashing embedder) hybrid scored below BM25; live, each step adds quality: BM25 0.885 → hybrid 0.929 → hybrid + rerank 0.984 NDCG@5.
+- Reranker latency: about 3.3 s per search (217.7 s for 66 questions) against about 0.03 s without it. Fine for agents (a few searches per case); for the Day 8 UI, consider `RERANKER=none` on interactive search or a smaller candidate set. Day 7 performance eval item.
 - Regenerate the data on the PC (`uv run fincrime generate`) to get the new corpus and the `documents.status` column; the index builds itself on first search.
 - Embedded Qdrant locks its folder: stop `fincrime serve` before running `fincrime index` in another terminal (or use the Docker server).
 
