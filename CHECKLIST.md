@@ -115,24 +115,24 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 ## Day 5: Hybrid RAG
 
 ### Corpus & indexing
-- [ ] 5.1 Corpus: FATF typologies/recommendations (public), synthetic policy, past cases
-- [ ] 5.2 Qdrant in Docker; collection with ACL payload fields
-- [ ] 5.3 Structure-aware chunking + metadata
-- [ ] 5.4 Embeddings + indexing job
+- [x] 5.1 Corpus: FATF typologies/recommendations (public), synthetic policy, past cases
+- [x] 5.2 Qdrant in Docker; collection with ACL payload fields
+- [x] 5.3 Structure-aware chunking + metadata
+- [x] 5.4 Embeddings + indexing job
 
 ### Retrieval (hybrid, rerank, ACL, GraphRAG)
-- [ ] 5.5 BM25 + vector hybrid search with RRF fusion
-- [ ] 5.6 Reranker
-- [ ] 5.7 ACL pre-filter from user token claims
-- [ ] 5.8 GraphRAG: entity linking + neighbourhood context
+- [x] 5.5 BM25 + vector hybrid search with RRF fusion
+- [x] 5.6 Reranker
+- [x] 5.7 ACL pre-filter from user token claims
+- [x] 5.8 GraphRAG: entity linking + neighbourhood context
 
 ### Citations & agent integration
-- [ ] 5.9 Citation format and citation validator
-- [ ] 5.10 Wire RAG tools into Compliance & Reporting and Investigator
+- [x] 5.9 Citation format and citation validator
+- [x] 5.10 Wire RAG tools into Compliance & Reporting and Investigator
 
 ### Retrieval evaluation & wrap-up
-- [ ] 5.11 Retrieval eval set (50+ questions) and Precision@K, Recall@K, MRR, NDCG
-- [ ] 5.12 Update PROGRESS.md
+- [x] 5.11 Retrieval eval set (50+ questions) and Precision@K, Recall@K, MRR, NDCG
+- [x] 5.12 Update PROGRESS.md
 
 ---
 
@@ -238,3 +238,6 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | src/fincrime/agents/ · tools/ · services/ | Day 3 agents, tool registry, rules/screening/graph |
 | prompts/ | versioned agent prompts |
 | src/fincrime/orchestrator/ | Day 4 Supervisor graph, checkpoints, run/resume |
+| src/fincrime/knowledge/ | Day 5 hybrid RAG: index, hybrid search, rerank, ACL, GraphRAG, eval |
+| data/golden/retrieval_eval.jsonl | Day 5 retrieval eval set (66 questions) |
+| docker-compose.yml | local services (Qdrant; more on Day 8) |

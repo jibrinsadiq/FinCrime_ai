@@ -35,3 +35,20 @@
 ## 4.5 Freshness and versioning
 - Documents carry `effective_date` and `version`; superseded versions are excluded by default.
 - Re-index job on document change; index version recorded in each case's audit record.
+
+## 4.6 As built on Day 5 (decision D17)
+| Step | Implementation | Code |
+|---|---|---|
+| Corpus | 40 FATF Recommendations (own paraphrase, 7 docs), typology notes with investigation steps, SAR guidance, policies (one superseded), past cases, adverse media | `data/corpus.py`, `data/documents.py` |
+| Chunking | One chunk per `##` section, long sections split on paragraphs (≈ 450 words, one-paragraph overlap); title + heading prepended for embedding | `knowledge/chunking.py` |
+| Embeddings | OpenAI `text-embedding-3-small`, cached in `embedding_cache.sqlite`; `hash-384` offline embedder in mock mode | `knowledge/embeddings.py` |
+| Store | Qdrant embedded on disk (`data/generated/<size>/qdrant/`), or the server from `docker-compose.yml` when `QDRANT_URL` is set; collection `fincrime_kb_<size>` | `knowledge/index.py` |
+| Hybrid search | BM25 top 20 + vector top 20, Reciprocal Rank Fusion (k = 60) | `knowledge/search.py`, `bm25.py` |
+| Rerank | `gpt-4.1-mini` scores the fused top 20 (0–3) in one call; lexical fallback; `RERANKER=auto\|llm\|lexical\|none` | `knowledge/rerank.py` |
+| ACL | Pre-filter in the Qdrant query and on the BM25 candidate set (roles, region, business unit, PEP clearance); a test checks both agree for every user; superseded versions excluded | `knowledge/acl.py` |
+| GraphRAG | Entity linking (ids + fuzzy names) → 2-hop NetworkX graph with `MENTIONED_IN` document nodes → facts (risk paths, cycles, flows, relationships, documents), each with ids to cite → merged with hybrid passages | `knowledge/graphrag.py`, tool `graph_rag_search` |
+| Citations | `DOC-xxxxx#section-slug` (the chunk id). The validator rejects a citation whose section is not a real chunk, that the user may not read, or that the agent never saw | `agents/schemas.py` |
+| Versioning | Index version = hash of embedding model + chunk texts + ACLs, returned with every result and written to `kb_manifest.json`; the index rebuilds only when it changes | `knowledge/index.py` |
+| Evaluation | 66 questions, Precision@5, Recall@5, MRR, NDCG@5 for BM25 / vector / hybrid / hybrid + rerank, plus an ACL leak and superseded check across all users | `knowledge/evaluation.py`, `fincrime eval-retrieval` |
+
+Commands: `uv run fincrime index`, `uv run fincrime search "query" --user USR-001`, `uv run fincrime eval-retrieval`, `GET /knowledge/search?q=...`.

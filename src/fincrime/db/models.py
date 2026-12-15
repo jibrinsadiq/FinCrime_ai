@@ -142,6 +142,7 @@ class Document(Base):
     title: Mapped[str] = mapped_column(String)
     source: Mapped[str] = mapped_column(String)
     version: Mapped[str] = mapped_column(String)
+    status: Mapped[str] = mapped_column(String, default="current")  # current | superseded
     effective_date: Mapped[date] = mapped_column(Date)
     path: Mapped[str] = mapped_column(String)  # relative to the data directory
     related_customer_ids: Mapped[list] = mapped_column(JSON, default=list)

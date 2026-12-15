@@ -96,6 +96,10 @@ class QueryArgs(BaseModel):
     query: str = Field(min_length=2, max_length=300)
 
 
+class GraphRagArgs(CustomerArgs):
+    query: str = Field(default="", max_length=300, description="Question or names to link, e.g. a typology")
+
+
 class NoArgs(BaseModel):
     pass
 
@@ -282,6 +286,13 @@ def search_past_cases(ctx: ToolContext, a: QueryArgs) -> Any:
     return ks.search(ctx.db, ctx.principal, ctx.data_dir, a.query, ["past_case"], k=3)
 
 
+def graph_rag_search(ctx: ToolContext, a: GraphRagArgs) -> Any:
+    _in_scope_customer(ctx, a.customer_id)
+    from fincrime.knowledge.graphrag import graph_context
+
+    return graph_context(ctx.db, ctx.principal, ctx.data_dir, a.customer_id, a.query)
+
+
 def get_risk_score(ctx: ToolContext, a: NoArgs) -> Any:
     return ctx.case.risk.model_dump() if ctx.case.risk else None
 
@@ -393,6 +404,15 @@ TOOLS: dict[str, ToolSpec] = {
             "cases:read",
         ),
         ToolSpec(
+            "graph_rag_search",
+            graph_rag_search,
+            GraphRagArgs,
+            "GraphRAG: links the names and ids in your query to the customer's entity graph and returns "
+            "graph facts (risk paths, cycles, largest flows, relationships, documents that mention them) "
+            "with the ids to cite, plus matching typology, regulation and policy passages (DOC citations).",
+            "transactions:read",
+        ),
+        ToolSpec(
             "get_risk_score",
             get_risk_score,
             NoArgs,
@@ -417,12 +437,15 @@ ALLOWLISTS: dict[str, list[str]] = {
         "get_entity_graph",
         "find_cycles",
         "shortest_path_to_risk",
+        "graph_rag_search",
+        "search_regulations",
     ],
     "kyc_screening": ["get_customer_kyc", "screen_sanctions_pep", "search_adverse_media"],
     "compliance_reporting": [
         "search_regulations",
         "search_policies",
         "search_past_cases",
+        "graph_rag_search",
         "get_risk_score",
         "get_case_state",
     ],

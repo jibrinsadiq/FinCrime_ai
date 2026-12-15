@@ -1,0 +1,16 @@
+# Local services. Day 5 adds Qdrant; Day 8 adds the API, UI and Langfuse.
+#   docker compose up -d qdrant
+#   then set QDRANT_URL=http://localhost:6333 in .env and run: uv run fincrime index
+# Without QDRANT_URL the app uses embedded Qdrant on disk, so Docker is optional for development.
+services:
+  qdrant:
+    image: qdrant/qdrant:${QDRANT_VERSION:-latest}  # pin a version (e.g. QDRANT_VERSION=v1.x.y) once tested
+    ports:
+      - "127.0.0.1:6333:6333"  # REST, bound to localhost only
+      - "127.0.0.1:6334:6334"  # gRPC
+    volumes:
+      - qdrant_data:/qdrant/storage
+    restart: unless-stopped
+
+volumes:
+  qdrant_data:

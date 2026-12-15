@@ -17,6 +17,10 @@ uv run fincrime serve                # API on http://127.0.0.1:8000  (docs at /d
 uv run fincrime run CASE-00011       # Day 4: Supervisor + agents, step by step (needs OPENAI_API_KEY)
 uv run fincrime decide CASE-00011 approve --reason "agree"   # answer the approval pause
 uv run fincrime dead-letters         # cases that need manual investigation
+uv run fincrime index                # Day 5: build the knowledge index (embedded Qdrant; OpenAI embeddings)
+uv run fincrime search "tipping-off" --user USR-001   # hybrid search as a mock user (ACL applied)
+uv run fincrime eval-retrieval       # Day 5: Precision/Recall@5, MRR, NDCG@5 + ACL leak check
+docker compose up -d qdrant          # optional: Qdrant server; then set QDRANT_URL=http://localhost:6333
 uv run pytest                        # tests
 uv run ruff check src tests          # lint
 ```
@@ -35,6 +39,7 @@ src/fincrime/
   data/                synthetic data generator, planted patterns, alert rules, documents, loader
   auth/                mock Entra tokens (RS256, JWKS) and RBAC/ABAC policy
   audit/               append-only hash-chained audit log
+  knowledge/           Day 5 hybrid RAG: chunking, embeddings, Qdrant index, BM25, RRF, rerank, ACL, GraphRAG, eval
   api/                 FastAPI app and schemas
   cli.py               `fincrime` command
 tests/                 pytest suite

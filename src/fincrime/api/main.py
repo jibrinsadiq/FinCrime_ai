@@ -201,6 +201,30 @@ def list_alerts(
     return list(rows)
 
 
+@app.get("/knowledge/search")
+def knowledge_search(
+    p: User,
+    db: DB,
+    q: Annotated[str, Query(min_length=2, max_length=300)],
+    types: Annotated[str | None, Query(description="comma-separated doc types")] = None,
+    k: Annotated[int, Query(ge=1, le=20)] = 5,
+) -> list[dict]:
+    """Day 5 hybrid search. No extra permission: each passage's own ACL decides what is returned."""
+    from fincrime.knowledge.search import search
+
+    doc_types = [t for t in (types or "").split(",") if t]
+    res = search(db, p, get_settings().active_data_dir(), q, doc_types, k=k)
+    _audit(
+        db,
+        p,
+        "knowledge_search",
+        "success",
+        {"q": q, "types": doc_types, "k": k},
+        [r["citation"] for r in res],
+    )
+    return res
+
+
 @app.get("/cases/{case_id}", response_model=CaseOut)
 def get_case(case_id: str, p: User, db: DB) -> Case:
     _require(db, p, "cases:read", "get_case", {"case_id": case_id})

@@ -1,8 +1,7 @@
 """Template-based synthetic documents: internal policy, typology notes, a regulation summary,
 past cases and adverse media. No LLM is used, so output is reproducible and free.
 
-The FATF summary is a short paraphrase for development only; Day 5 adds the public FATF
-documents themselves to the knowledge base.
+The FATF summary is a short paraphrase; Day 5 adds the full paraphrased corpus in `corpus.py`.
 """
 
 from __future__ import annotations
@@ -116,7 +115,15 @@ Politically exposed persons, their family members and close associates.
 
 
 def typologies() -> list[tuple[str, str]]:
-    return [(f"Typology note: {title}", body) for title, body in TYPOLOGY_NOTES.values()]
+    from fincrime.data.corpus import INVESTIGATION_STEPS
+
+    return [
+        (
+            f"Typology note: {title}",
+            f"## Description and indicators\n{body}\n\n## Investigation steps\n{INVESTIGATION_STEPS[key]}",
+        )
+        for key, (title, body) in TYPOLOGY_NOTES.items()
+    ]
 
 
 def fatf_summary() -> tuple[str, str]:

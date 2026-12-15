@@ -10,38 +10,37 @@ Update this file at the end of every working day: tick what was achieved, move a
 Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.py --write` to refresh this block (or use `tools/status_template.xlsx`).
 
 <!-- STATUS:START -->
-_Last generated: 2026-12-14 by `tools/status.py`_
+_Last generated: 2026-12-15 by `tools/status.py`_
 
 ```
-OVERALL PROJECT STATUS ..................... 56/105 (53%)
+OVERALL PROJECT STATUS ..................... 68/105 (65%)
 
   Day 1  Planning & Architecture ........... 13/13  ✅
   Day 2  Data & FastAPI .................... 22/22  ✅
   Day 3  Specialist Agents ................. 12/12  ✅
   Day 4  Supervisor Orchestration ..........  9/9  ✅
-  Day 5  Hybrid RAG ........................  0/12
+  Day 5  Hybrid RAG ........................ 12/12  ✅
   Day 6  XGBoost Risk + Reports ............  0/9
   Day 7  Governance, Eval, Approval ........  0/11
   Day 8  UI, Docker, CI/CD .................  0/17
   Stretch ..................................  0/6
 
-DAY 5: HYBRID RAG .......................... 0/12 (0%)
-  Corpus & indexing ........................ 0/4
-  Retrieval (hybrid, rerank, ACL, GraphRAG) .. 0/4
-  Citations & agent integration ............ 0/2
-  Retrieval evaluation & wrap-up ........... 0/2
+DAY 6: XGBOOST RISK + REPORTS .............. 0/9 (0%)
+  Risk model (XGBoost + SHAP) .............. 0/6
+  SAR-style reports ........................ 0/2
+  Daily wrap-up ............................ 0/1
 
   Remaining:
-    - 5.1 Corpus: FATF typologies/recommendations (public), synthetic policy, past cases
-    - 5.2 Qdrant in Docker; collection with ACL payload fields
-    - 5.3 Structure-aware chunking + metadata
-    - 5.4 Embeddings + indexing job
-    - 5.5 BM25 + vector hybrid search with RRF fusion
-    - 5.6 Reranker
-    - 5.7 ACL pre-filter from user token claims
-    - 5.8 GraphRAG: entity linking + neighbourhood context
-    + 4 more (see CHECKLIST.md)
-  Overall project: 56/105 (53%)
+    - 6.1 Feature engineering: transaction, KYC and graph features
+    - 6.2 Time-based train/test split
+    - 6.3 Train XGBoost; tune; record AUC-PR, recall at fixed FPR
+    - 6.4 SHAP global + per-case explanations
+    - 6.5 Save model with version; `get_risk_score` tool
+    - 6.6 Model card
+    - 6.7 Report: 5W+H narrative + evidence table + citations template
+    - 6.8 Export report to Markdown/PDF
+    + 1 more (see CHECKLIST.md)
+  Overall project: 68/105 (65%)
 
   Where it is (repo: github.com/jibrinsadiq/FinCrime_ai):
     README.md                        project index
@@ -58,6 +57,9 @@ DAY 5: HYBRID RAG .......................... 0/12 (0%)
     src/fincrime/agents/ · tools/ · services/ Day 3 agents, tool registry, rules/screening/graph
     prompts/                         versioned agent prompts
     src/fincrime/orchestrator/       Day 4 Supervisor graph, checkpoints, run/resume
+    src/fincrime/knowledge/          Day 5 hybrid RAG: index, hybrid search, rerank, ACL, GraphRAG, eval
+    data/golden/retrieval_eval.jsonl Day 5 retrieval eval set (66 questions)
+    docker-compose.yml               local services (Qdrant; more on Day 8)
 ```
 <!-- STATUS:END -->
 
@@ -205,27 +207,46 @@ LLM Supervisor with strict structured routing, one retry, then a routing table �
 ---
 
 ## Day 5: Hybrid RAG (Vector + GraphRAG)
-**Date:**
+**Date:** 2026-12-15
 
 ### Goal
 Agents retrieve regulations, policies, typologies and case history with citations and permission filtering.
 
-### Planned
-- [ ] Corpus: FATF typologies, internal AML policy, SAR guidance, sample past cases
-- [ ] Chunking + embeddings + vector store
-- [ ] Hybrid search (BM25 + vector) with reranking
-- [ ] GraphRAG over the entity graph (customers, accounts, counterparties, documents)
-- [ ] ACL metadata on chunks and retrieval-time filtering
-- [ ] Citation format and retrieval eval set (Precision@K, Recall@K, MRR, NDCG)
+### Decisions (D17)
+Qdrant embedded on disk (Docker server when `QDRANT_URL` is set) · OpenAI `text-embedding-3-small` with an on-disk cache, hashing embedder offline · BM25 + vector fused with RRF (k=60) · `gpt-4.1-mini` reranker with lexical fallback · own paraphrase of all 40 FATF Recommendations + SAR guidance + typology investigation steps · GraphRAG on the NetworkX graph with document nodes and a `graph_rag_search` tool · ACL pre-filter from token claims on both search sides · 66-question eval set.
 
 ### Achieved
--
+- [x] Corpus: 7 FATF documents (all 40 Recommendations, one section each, clearly marked as a paraphrase), SAR guidance, investigation steps in every typology note, a superseded v0.9 policy to test freshness. Small dataset: 45 documents, 135 chunks. Other synthetic data unchanged (same golden cases)
+- [x] Structure-aware chunking (one chunk per section, long sections split with overlap); chunk id = citation `DOC-xxxxx#section`
+- [x] Qdrant collection with ACL payload (`allowed_roles`, `regions`, `business_units`, `requires_pep_clearance`, `doc_type`, `status`); embedded by default, `docker-compose.yml` for the server; `uv run fincrime index`
+- [x] Embeddings cached on disk; index version (hash of model + chunks + ACLs) returned with every result and rebuilt only when the corpus changes
+- [x] Hybrid search: BM25 + vector, RRF fusion, reranker (`gpt-4.1-mini` live, lexical in tests and as fallback)
+- [x] ACL pre-filter inside the Qdrant query and on the BM25 candidates: roles, region, business unit, PEP clearance; adverse media follows its subject's visibility, PEP past case needs clearance; a test proves both sides agree for all 6 users
+- [x] GraphRAG: entity linking (ids + fuzzy names), 2-hop graph with `MENTIONED_IN` document nodes, facts (risk paths, cycles, flows, relationships) each with the ids to cite, merged with hybrid passages
+- [x] Citation validator now rejects a `DOC-…#section` that is not a real chunk (as well as unreadable or unseen ids)
+- [x] Tools: existing `search_*` tools now use hybrid retrieval; new `graph_rag_search` for the Investigator and Compliance & Reporting; Investigator also gets `search_regulations`; prompts v1.1
+- [x] `GET /knowledge/search` (ACL-filtered, audited) and CLI `fincrime search`
+- [x] Retrieval eval: 66 questions (40 regulation, 9 typology, 8 policy, 6 SAR, 3 past case), `uv run fincrime eval-retrieval` and opt-in live test
+- [x] Offline eval run (hashing embedder, lexical reranker; not the live setup):
+
+  | Mode | P@5 | R@5 | MRR | NDCG@5 |
+  |---|---|---|---|---|
+  | BM25 | 0.264 | 0.907 | 0.939 | 0.885 |
+  | vector (hash) | 0.185 | 0.667 | 0.680 | 0.617 |
+  | hybrid | 0.252 | 0.859 | 0.815 | 0.787 |
+  | hybrid + rerank | 0.255 | 0.881 | 0.877 | 0.835 |
+
+  ACL check: 1,980 results across all users, **0 leaks**, **0 superseded passages**. P@5 is capped near 0.2–0.4 because most questions have one or two relevant passages.
+- [x] 76 tests passing (18 new, mock LLM); ruff clean
 
 ### Remaining
--
+- [ ] → Live retrieval eval on the PC with OpenAI embeddings + LLM reranker: `uv run pytest -m live -s tests/test_live_retrieval.py` (target NDCG@5 ≥ 0.75, 0 leaks)
+- [ ] → Optional: `docker compose up -d qdrant` + `QDRANT_URL` to try the Qdrant server (only embedded mode was tested here; Docker is not available in the build environment)
 
 ### Blockers / Notes
--
+- The offline hashing embedder is lexical, so "vector" offline is a weak stand-in and pulls hybrid below BM25. The live run is the real measure.
+- Regenerate the data on the PC (`uv run fincrime generate`) to get the new corpus and the `documents.status` column; the index builds itself on first search.
+- Embedded Qdrant locks its folder: stop `fincrime serve` before running `fincrime index` in another terminal (or use the Docker server).
 
 ---
 
