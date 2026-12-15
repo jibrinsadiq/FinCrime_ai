@@ -9,6 +9,9 @@ uv run fincrime investigate CASE-00001                       Day 3: the 3 specia
 uv run fincrime run CASE-00001 [--fresh] [--resume]          Day 4: Supervisor graph, step-by-step output
 uv run fincrime decide CASE-00001 approve --reason "..."     answer the human approval pause
 uv run fincrime dead-letters                                 cases that need manual investigation
+uv run fincrime index [--force]                              Day 5: build the knowledge index (Qdrant)
+uv run fincrime search "query" [--user USR-001] [--types policy,regulation] [--mode bm25]
+uv run fincrime eval-retrieval [--k 5]                       Day 5: retrieval metrics + ACL leak check
 """
 
 from __future__ import annotations
@@ -65,6 +68,19 @@ def main(argv: list[str] | None = None) -> int:
     dec.add_argument("--user", default="USR-004")
     dec.add_argument("--reason", default="")
     sub.add_parser("dead-letters", help="list cases in the dead-letter queue")
+    ix = sub.add_parser("index", help="build or refresh the knowledge index (Day 5)")
+    ix.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
+    se = sub.add_parser("search", help="hybrid search of the knowledge base as a mock user")
+    se.add_argument("query")
+    se.add_argument("--user", default="USR-004")
+    se.add_argument("--types", default=None, help="comma-separated doc types, e.g. policy,regulation")
+    se.add_argument("--mode", default="hybrid_rerank", choices=["bm25", "vector", "hybrid", "hybrid_rerank"])
+    se.add_argument("--k", type=int, default=5)
+    ev = sub.add_parser("eval-retrieval", help="retrieval metrics on the eval set (Day 5)")
+    ev.add_argument("--k", type=int, default=5)
+    ev.add_argument(
+        "--modes", default=None, help="comma-separated subset of bm25,vector,hybrid,hybrid_rerank"
+    )
     args = ap.parse_args(argv)
 
     if args.cmd == "generate":
@@ -104,6 +120,8 @@ def main(argv: list[str] | None = None) -> int:
         return _investigate(args)
     elif args.cmd in ("run", "decide"):
         return _run(args)
+    elif args.cmd in ("index", "search", "eval-retrieval"):
+        return _knowledge(args)
     elif args.cmd == "dead-letters":
         return _dead_letters()
     return 0
@@ -240,3 +258,41 @@ def _investigate(args: argparse.Namespace) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+def _knowledge(args: argparse.Namespace) -> int:
+    from fincrime.db.session import session_scope
+    from fincrime.knowledge import evaluation
+    from fincrime.knowledge.index import build_index
+    from fincrime.knowledge.search import retrieve
+
+    settings = get_settings()
+    data_dir = settings.active_data_dir()
+    for db in session_scope(settings.db_url()):
+        idx = build_index(db, data_dir, force=getattr(args, "force", False))
+        if args.cmd == "index":
+            print(json.dumps(idx.manifest(), indent=2))
+        elif args.cmd == "search":
+            p = _principal(args.user)
+            if p is None:
+                print(f"unknown user {args.user}")
+                return 2
+            types = args.types.split(",") if args.types else None
+            for r in retrieve(idx, p, args.query, types, k=args.k, mode=args.mode):
+                rv = r["retrieval"]
+                print(
+                    f"{r['score']:>7.4f}  {r['citation']:<45} bm25={rv['bm25_rank']} vec={rv['vector_rank']} "
+                    f"rerank={rv['reranker']}\n         {r['title']} / {r['section']}"
+                )
+        else:
+            modes = args.modes.split(",") if args.modes else None
+            report = evaluation.run(db, data_dir, k=args.k, modes=modes)
+            out = data_dir / "eval"
+            out.mkdir(exist_ok=True)
+            (out / "retrieval_report.json").write_text(json.dumps(report, indent=2))
+            md = evaluation.to_markdown(report)
+            (out / "retrieval_report.md").write_text(md, encoding="utf-8")
+            print(md)
+            print(f"Reports written to {out}")
+            return 1 if report.get("acl", {}).get("leaks") else 0
+    return 0

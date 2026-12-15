@@ -41,6 +41,16 @@ class Settings(BaseSettings):
     case_token_budget: int = 250_000  # input + output tokens per case; over budget -> wrap up
     case_timeout_seconds: float = 300.0  # wall clock per case; over time -> wrap up
 
+    # Day 5: hybrid RAG (decision D17)
+    embed_provider: Literal["auto", "openai", "hash"] = "auto"  # auto: hash in mock mode, else openai
+    qdrant_url: str | None = None  # e.g. http://localhost:6333; unset = embedded local Qdrant on disk
+    qdrant_api_key: SecretStr | None = None
+    qdrant_collection: str = "fincrime_kb"
+    reranker: Literal["auto", "llm", "lexical", "none"] = "auto"  # auto: llm when live, else lexical
+    rerank_model: str | None = None  # default: llm_model
+    rag_candidates: int = 20  # results kept from each of BM25 and vector search before fusion
+    rag_rrf_k: int = 60
+
     # Data
     data_size: Literal["small", "full"] = "small"
     data_seed: int = 42

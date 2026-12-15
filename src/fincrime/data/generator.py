@@ -16,6 +16,7 @@ from typing import Any
 
 from faker import Faker
 
+from fincrime.data import corpus
 from fincrime.data import documents as docs_mod
 
 FX_TO_USD = {"GBP": 1.27, "EUR": 1.08, "USD": 1.0}
@@ -1189,6 +1190,9 @@ class SyntheticBank:
             roles: list[str],
             related: list[str] | None = None,
             source: str = "FinCrime AI synthetic",
+            groups: list[str] | None = None,
+            status: str = "current",
+            version: str = "1.0",
         ) -> None:
             did = self._id("DOC", 5)
             path = f"docs/{doc_type}/{did}.md"
@@ -1199,14 +1203,15 @@ class SyntheticBank:
                     doc_type=doc_type,
                     title=title,
                     source=source,
-                    version="1.0",
-                    effective_date=date(2025, 6, 1),
+                    version=version,
+                    effective_date=date(2025, 6, 1) if status == "current" else date(2024, 1, 1),
+                    status=status,
                     path=path,
                     related_customer_ids=related or [],
                     classification=classification,
                     allowed_roles=roles,
-                    allowed_groups=[],
-                    jurisdiction="GB",
+                    allowed_groups=groups or [],
+                    jurisdiction="GB" if doc_type != "regulation" else "INTL",
                 )
             )
 
@@ -1232,17 +1237,38 @@ class SyntheticBank:
         )
         for pattern in PATTERNS:
             title, body = docs_mod.past_case(pattern, self.r)
-            add("past_case", title, body, "confidential", senior_roles)
+            # ACL groups (D17 item 7): PEP case files need PEP clearance as well as a senior role
+            groups = ["pep_clearance"] if pattern == "pep_unusual_activity" else []
+            add("past_case", title, body, "confidential", senior_roles, groups=groups)
+        by_id = {c["customer_id"]: c for c in self.t["customers"]}
+
+        def subject_groups(cid: str) -> list[str]:
+            # Adverse media about a customer is only visible to staff who may see that customer
+            c = by_id[cid]
+            g = [f"region:{c['region']}", f"bu:{c['business_unit']}"]
+            return g + (["pep_clearance"] if c["is_pep"] else [])
+
         for m in self.media:
             title, body = docs_mod.adverse_media(m["subject"]["full_name"], m["text"], self.r)
-            add("adverse_media", title, body, "internal", analyst_roles, [m["subject"]["customer_id"]])
+            cid = m["subject"]["customer_id"]
+            add("adverse_media", title, body, "internal", analyst_roles, [cid], groups=subject_groups(cid))
         for c in self.r.sample(self.t["customers"], k=min(10, len(self.t["customers"]))):
             title, body = docs_mod.adverse_media(
                 c["full_name"],
                 f"{c['full_name']} was mentioned in a local charity fundraising report.",
                 self.r,
             )
-            add("adverse_media", title, body, "internal", analyst_roles, [c["customer_id"]])
+            cid = c["customer_id"]
+            add("adverse_media", title, body, "internal", analyst_roles, [cid], groups=subject_groups(cid))
+        # Day 5 knowledge base (no random numbers used below, so other data is unchanged)
+        public = analyst_roles + ["admin"]
+        fatf_source = "Paraphrase of the public FATF Recommendations, written for this project"
+        for title, body in corpus.fatf_documents():
+            add("regulation", title, body, "public", public, source=fatf_source)
+        title, body = corpus.SAR_GUIDANCE
+        add("policy", title, body, "internal", analyst_roles)
+        title, body = corpus.SUPERSEDED_POLICY
+        add("policy", title, body, "internal", analyst_roles, status="superseded", version="0.9")
         return files
 
     # ------------------------------------------------------------------ build

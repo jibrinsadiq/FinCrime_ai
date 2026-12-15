@@ -61,3 +61,22 @@ def db(env: Path):
     from fincrime.db.session import session_scope
 
     yield from session_scope(get_settings().db_url())
+
+
+@pytest.fixture
+def live_rag(env: Path, monkeypatch: pytest.MonkeyPatch):
+    """Live tests: retrieval uses OpenAI embeddings and the LLM reranker (APP_MODE=live)."""
+    from fincrime.config import get_settings
+    from fincrime.knowledge.index import reset_cache
+
+    monkeypatch.setenv("APP_MODE", "live")
+    get_settings.cache_clear()
+    if get_settings().openai_api_key is None:
+        monkeypatch.setenv("APP_MODE", "mock")
+        get_settings.cache_clear()
+        pytest.skip("OPENAI_API_KEY not set in .env")
+    reset_cache()
+    yield
+    monkeypatch.setenv("APP_MODE", "mock")
+    get_settings.cache_clear()
+    reset_cache()

@@ -1,6 +1,6 @@
 [project]
 name = "fincrime-ai"
-version = "0.2.0"
+version = "0.3.0"
 description = "Enterprise multi-agent financial crime investigation platform (synthetic data)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -18,6 +18,7 @@ dependencies = [
     "rapidfuzz>=3.14.7",
     "networkx>=3.6.1",
     "langgraph-checkpoint-sqlite>=3.2.0",
+    "qdrant-client>=1.12",
 ]
 
 [project.scripts]

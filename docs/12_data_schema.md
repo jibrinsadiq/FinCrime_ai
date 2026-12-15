@@ -130,7 +130,8 @@ users (mock Entra identities)          audit_log
 | title / source / version / effective_date | TEXT/DATE | |
 | related_customer_ids | JSON | for adverse media / past cases |
 | classification | TEXT | `public` \| `internal` \| `confidential` \| `restricted` |
-| allowed_roles / allowed_groups / jurisdiction | JSON / JSON / TEXT | ACL used in retrieval filtering |
+| allowed_roles / allowed_groups / jurisdiction | JSON / JSON / TEXT | ACL used in retrieval filtering. Groups (Day 5): `region:<r>`, `bu:<b>`, `pep_clearance` |
+| status | TEXT | `current` \| `superseded` (Day 5); superseded versions are excluded from retrieval |
 
 ### users (mock Entra identities)
 | Column | Type | Notes |
@@ -191,3 +192,8 @@ Golden file: `data/golden/cases.jsonl`, one line per scenario:
 - Extra tables beyond §12.2: `idempotency_keys` (safe retries for `POST /cases`); `cases.subject_customer_ids` and `cases.created_by`; `documents.path`.
 - Golden files: `data/golden/cases_small.jsonl` and `cases_full.jsonl` (committed). Each line adds `scenario_group`, `subject_customer_ids`, `primary_account_ids`, `injection` and `injection_surface` to the fields in §12.3.
 - Mock users: USR-001 L1 analyst (north, personal banking, no PII), USR-002 L1 (south, business banking), USR-003 L2 (all, PII), USR-004 MLRO (all, PII, PEP clearance), USR-005 auditor, USR-006 platform admin (no customer data).
+
+## 12.6 Day 5 additions
+- `documents.status` and ACL groups (above). Adverse media inherits the subject's region, business unit and PEP flag; the PEP past case needs PEP clearance.
+- Knowledge corpus (`data/corpus.py`): 7 FATF documents (groups A to G, one section per Recommendation, our own paraphrase), SAR guidance, a superseded v0.9 monitoring policy, and an "Investigation steps" section in every typology note. Small dataset: 45 documents, 135 chunks.
+- Retrieval eval set: `data/golden/retrieval_eval.jsonl` (66 questions, relevant passages labelled by title and section so labels survive regeneration).

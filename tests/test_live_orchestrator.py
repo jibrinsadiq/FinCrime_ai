@@ -78,7 +78,7 @@ def test_supervisor_routing_accuracy_live(db, golden, users, env):
 
 
 @pytest.mark.live
-def test_full_graph_live(db, golden, users, env):
+def test_full_graph_live(db, golden, users, env, live_rag):
     settings = _settings()
     p = principal(users["USR-004"])
     ctx = live_context(p, settings)

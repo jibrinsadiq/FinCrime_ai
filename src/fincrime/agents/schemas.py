@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from fincrime.auth.tokens import Principal
+from fincrime.config import get_settings
 from fincrime.db.models import Account, Counterparty, Customer, Document, Transaction, WatchlistEntry
-from fincrime.knowledge.search import allowed
+from fincrime.knowledge.search import allowed, chunk_exists
 
 Typology = Literal[
     "structuring",
@@ -82,9 +83,12 @@ SUBMISSION_SCHEMAS: dict[str, type[SpecialistSubmission]] = {
 def _exists(db: Session, p: Principal, ref: str) -> bool:
     prefix = ref.split("-")[0]
     if prefix == "DOC":
-        doc_id = ref.split("#")[0]
+        doc_id, _, section = ref.partition("#")
         d = db.get(Document, doc_id)
-        return d is not None and allowed(d, p)
+        if d is None or not allowed(d, p):
+            return False
+        # Day 5 (checklist 5.9): a section citation must name a real chunk of the knowledge index
+        return not section or chunk_exists(db, get_settings().active_data_dir(), ref)
     model = {"TXN": Transaction, "CPT": Counterparty, "CUS": Customer, "ACC": Account, "WL": WatchlistEntry}[
         prefix
     ]
