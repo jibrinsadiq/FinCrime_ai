@@ -51,6 +51,9 @@ class Settings(BaseSettings):
     rag_candidates: int = 20  # results kept from each of BM25 and vector search before fusion
     rag_rrf_k: int = 60
 
+    # Day 6: XGBoost risk model (decision D18)
+    risk_model_dir: str | None = None  # default: <active data dir>/models
+
     # Data
     data_size: Literal["small", "full"] = "small"
     data_seed: int = 42

@@ -1,0 +1,98 @@
+> **{{ r.banner }}**
+
+# Suspicious Activity Report{% if r.is_draft %} (DRAFT){% endif %}: {{ r.case_id }}
+
+| | |
+|---|---|
+| Report id | `{{ r.report_id }}` |
+| Generated | {{ r.generated_at.strftime('%Y-%m-%d %H:%M') }} UTC for {{ r.generated_for }} |
+| Case status | {{ r.status }} |
+| Recommendation | **{{ r.recommendation_text }}** |
+| Risk | {% if r.risk %}**{{ r.risk.tier | upper }}** ({{ '%.1f' | format(r.risk.score) }} / 100), model `{{ r.risk.model_version }}`{% else %}not scored{% endif %} |
+| Typologies | {{ r.typologies | join(', ') if r.typologies else 'none identified' }} |
+{% if r.human_decision %}| Human decision | {{ r.human_decision.decision }} by {{ r.human_decision.user_id }} ({{ r.human_decision.reason or 'no reason given' }}) |
+{% endif %}
+{% if r.summary %}
+## Summary
+{{ r.summary }}
+{% endif %}
+
+## 1. Subjects
+| Customer | Name | Type | Segment | Occupation / industry | Onboarding risk | PEP | Accounts |
+|---|---|---|---|---|---|---|---|
+{% for s in r.subjects %}| {{ s.customer_id }} | {{ s.name }} | {{ s.customer_type }} | {{ s.segment }} | {{ s.occupation }} | {{ s.risk_rating }} | {{ 'yes' if s.is_pep else 'no' }} | {{ s.accounts | join(', ') }} |
+{% endfor %}
+
+## 2. Alerts
+| Alert | Rule | Triggered | Severity | Transactions |
+|---|---|---|---|---|
+{% for a in r.alerts %}| {{ a.alert_id }} | {{ a.rule_id }} | {{ a.triggered_at }} | {{ a.severity }} | {{ a.transactions }} |
+{% endfor %}
+
+## 3. Narrative (5W+H)
+{% for k in ['who', 'what', 'when', 'where', 'why', 'how'] %}
+**{{ k | upper }}.** {{ r.narrative[k] }}
+
+{% endfor %}
+
+## 4. Risk score and explanation
+{% if r.risk %}
+Score **{{ '%.1f' | format(r.risk.score) }}** / 100, tier **{{ r.risk.tier }}**, model `{{ r.risk.model_version }}`{% if r.risk.scored_account_id %}, highest-risk account-month {{ r.risk.scored_account_id }} in {{ r.risk.scored_month }}{% endif %}.
+{% if r.risk.override %}
+
+Policy override: {{ r.risk.override }}.
+{% endif %}
+{% if r.risk.shap_factors %}
+
+| Factor | Value | SHAP (log-odds) | Effect |
+|---|---|---|---|
+{% for f in r.risk.shap_factors %}| {{ f.description }} (`{{ f.feature }}`) | {{ '{:,.2f}'.format(f.value) }} | {{ '%+.3f' | format(f.shap) }} | {{ 'raises risk' if f.shap > 0 else 'lowers risk' }} |
+{% endfor %}
+{% else %}
+
+{% for f in r.risk.top_factors %}- {{ f }}
+{% endfor %}
+{% endif %}
+{% else %}
+Not scored.
+{% endif %}
+
+## 5. Deterministic findings
+{% for title, key in [('Rule hits', 'rule_hits'), ('Screening hits', 'screening_hits'), ('Network', 'network'), ('KYC gaps', 'kyc_gaps')] %}
+{% if r.deterministic[key] %}
+**{{ title }}:**
+
+{% for x in r.deterministic[key] %}- {{ x }}
+{% endfor %}
+
+{% else %}
+**{{ title }}:** none
+
+{% endif %}
+{% endfor %}
+
+## 6. Evidence
+{% if not r.evidence %}
+No evidence recorded yet: run the agents on this case first.
+{% else %}
+| # | Reference | Type | Details | Note | Source |
+|---|---|---|---|---|---|
+{% for e in r.evidence %}| {{ loop.index }} | `{{ e.ref }}` | {{ e.kind }} | {{ e.details | replace('|', '/') }} | {{ e.note | replace('|', '/') }} | {{ e.source }} |
+{% endfor %}
+{% endif %}
+
+## 7. Citations
+{% if r.citations %}{% for c in r.citations %}{{ loop.index }}. `{{ c.ref }}`: {{ c.title }}{% if c.section %}, section "{{ c.section }}"{% endif %} ({{ c.doc_type }}, version {{ c.version }}, effective {{ c.effective_date }})
+{% endfor %}{% else %}No policy or regulation passages cited.
+{% endif %}
+
+## 8. Validation and provenance
+{% if r.validation %}- Validation: {{ 'passed' if r.validation.passed else 'FAILED' }}{% for i in r.validation.issues %}; issue: {{ i }}{% endfor %}{% for w in r.validation.warnings %}; warning: {{ w }}{% endfor %}
+{% else %}- Validation: not run
+{% endif %}
+{% for name, a in r.provenance.agents.items() %}- {{ name }}: model {{ a.model }}, prompt {{ a.prompt_version }}, confidence {{ a.confidence }}
+{% endfor %}- Risk model: {{ r.provenance.risk_model }}
+- Report format: {{ r.format_version }}
+
+---
+_{{ r.banner }}_

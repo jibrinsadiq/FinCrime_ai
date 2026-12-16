@@ -294,7 +294,15 @@ def graph_rag_search(ctx: ToolContext, a: GraphRagArgs) -> Any:
 
 
 def get_risk_score(ctx: ToolContext, a: NoArgs) -> Any:
-    return ctx.case.risk.model_dump() if ctx.case.risk else None
+    if not ctx.case.risk:
+        return None
+    out = ctx.case.risk.model_dump(exclude={"shap_base_value", "thresholds", "probability"})
+    if out.get("shap_factors"):
+        out["how_to_read"] = (
+            "shap_factors are the model's top reasons: positive shap raises the risk score, negative lowers "
+            "it. The score supports, but never replaces, the evidence."
+        )
+    return out
 
 
 def get_case_state(ctx: ToolContext, a: NoArgs) -> Any:
@@ -416,7 +424,7 @@ TOOLS: dict[str, ToolSpec] = {
             "get_risk_score",
             get_risk_score,
             NoArgs,
-            "The case risk score, tier and top factors.",
+            "The case risk score (XGBoost model, 0-100), tier, model version and its top SHAP factors.",
             "cases:read",
         ),
         ToolSpec(

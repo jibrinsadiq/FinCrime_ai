@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, status
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -386,3 +386,58 @@ def get_case_run(case_id: str, p: User, db: DB) -> RunOut:
         raise HTTPException(404, "this case has not been run yet")
     _audit(db, p, "get_case_run", "success", {"case_id": case_id}, case_id=case_id)
     return _run_out(case_id, res)
+
+
+def _case_for_report(db: Session, p: Principal, case_id: str, action: str):
+    from fincrime.reports.sar import load_case
+
+    _require(db, p, "cases:read", action, {"case_id": case_id})
+    row = db.get(Case, case_id)
+    if row is None or not policy.can_see_case(p, row):
+        _audit(db, p, action, "denied", {"case_id": case_id}, case_id=case_id)
+        raise Denied("case not found or not permitted")
+    return load_case(db, p, case_id)
+
+
+@app.get("/cases/{case_id}/risk")
+def get_case_risk(case_id: str, p: User, db: DB) -> dict:
+    """Risk score of a case with its SHAP explanation (Day 6). Uses the saved case state, or scores the
+    case now if the agents have not run yet."""
+    case = _case_for_report(db, p, case_id, "get_case_risk")
+    _audit(db, p, "get_case_risk", "success", {"case_id": case_id}, case_id=case_id)
+    return case.risk.model_dump() if case.risk else {}
+
+
+@app.get("/cases/{case_id}/report", response_model=None)
+def get_case_report(
+    case_id: str,
+    p: User,
+    db: DB,
+    format: Annotated[str, Query(pattern="^(json|md|pdf)$")] = "json",  # noqa: A002
+) -> Response | dict:
+    """SAR-style case report (Day 6): 5W+H narrative, risk score with SHAP factors, evidence table and
+    citations. Customer names are masked for users without PII access. Internal use only (tipping-off)."""
+    from fincrime.reports.render import to_markdown, to_pdf
+    from fincrime.reports.sar import build_report
+
+    case = _case_for_report(db, p, case_id, "export_report")
+    try:
+        rep = build_report(db, p, case)
+    except policy.PermissionDenied as e:
+        _audit(db, p, "export_report", "denied", {"case_id": case_id}, case_id=case_id)
+        raise Denied(str(e)) from e
+    _audit(
+        db,
+        p,
+        "export_report",
+        "success",
+        {"case_id": case_id, "format": format, "report_id": rep.report_id},
+        case_id=case_id,
+    )
+    headers = {"Cache-Control": "no-store", "X-Report-Id": rep.report_id}
+    if format == "md":
+        return Response(to_markdown(rep), media_type="text/markdown; charset=utf-8", headers=headers)
+    if format == "pdf":
+        headers["Content-Disposition"] = f'attachment; filename="{case_id}_report.pdf"'
+        return Response(to_pdf(rep), media_type="application/pdf", headers=headers)
+    return rep.model_dump(mode="json")

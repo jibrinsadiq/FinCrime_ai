@@ -61,11 +61,28 @@ class GraphMetrics(BaseModel):
     linked_customers: list[str] = []
 
 
+class RiskFactor(BaseModel):
+    """One SHAP contribution: positive pushes the score up, negative down (log-odds)."""
+
+    feature: str
+    value: float
+    shap: float
+    description: str = ""
+
+
 class RiskScore(BaseModel):
     score: float  # 0-100
     tier: Literal["low", "medium", "high"]
     model_version: str
     top_factors: list[str] = []
+    # Day 6: XGBoost model details (absent for the heuristic fallback)
+    probability: float | None = None
+    scored_account_id: str | None = None
+    scored_month: str | None = None
+    shap_base_value: float | None = None
+    shap_factors: list[RiskFactor] = []
+    override: str | None = None
+    thresholds: dict[str, float] | None = None
 
 
 class DeterministicFindings(BaseModel):
