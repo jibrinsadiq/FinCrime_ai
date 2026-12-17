@@ -20,7 +20,7 @@ Enterprise target is Azure. For the 8-day local build, some pieces are **impleme
 ## 9.2 AI-specific threats
 | Threat | Mitigation |
 |---|---|
-| Prompt injection via documents/memos/adverse media | Treat retrieved content as data in clearly delimited blocks; system prompt forbids following embedded instructions; injection classifier flags suspicious text; tools are allowlisted and read-only, so injection cannot cause actions; red-team suite in CI |
+| Prompt injection via documents/memos/adverse media | Treat retrieved content as data in clearly delimited blocks; system prompt forbids following embedded instructions; injection classifier flags suspicious text; tools are allowlisted and read-only, so injection cannot cause actions; red-team suite in CI. Day 7: 60-attack suite (`evaluation/redteam.py`) run with an obedient fake model (proves the controls) and the live model; it found and closed one gap (ids seen only in error messages or injected text could be cited; the evidence validator now also checks case scope) |
 | Data exfiltration via agent | Agents inherit user scope; ACL filtering; no outbound internet tools; output scanning for other customers' identifiers |
 | Hallucinated evidence | Citation validator; claims without valid citation removed/flagged |
 | Tool misuse / parameter tampering | Pydantic validation, max row limits, allowlists |

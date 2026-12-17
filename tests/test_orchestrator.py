@@ -183,7 +183,11 @@ def test_parallel_specialists_then_approval(db, golden, users):
     assert db.get(Case, g["case_id"]).status == "awaiting_approval"
     assert verify_chain(db)[0]  # parallel agents did not fork the audit hash chain
 
-    # The human decision resumes the paused graph (full approval API on Day 7).
+    # The human decision resumes the paused graph; a SAR draft needs a second approver (Day 7 four-eyes).
+    maker = run_case(
+        g["case_id"], _ctx(users, llms, "USR-003"), "decide", decision={"decision": "approve", "reason": "ok"}
+    )
+    assert maker.status == "awaiting_mlro" and maker.pause["stage"] == "mlro"
     done = run_case(
         g["case_id"], _ctx(users, llms), "decide", decision={"decision": "approve", "reason": "agree"}
     )

@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 AgentName = Literal["supervisor", "investigator", "kyc_screening", "compliance_reporting"]
 CaseStatus = Literal[
-    "new", "in_analysis", "awaiting_approval", "closed", "escalated", "sar_drafted", "failed"
+    "new", "in_analysis", "awaiting_approval", "awaiting_mlro", "closed", "escalated", "sar_drafted", "failed"
 ]
 
 
@@ -119,7 +119,7 @@ class AgentFinding(BaseModel):
 class RoutingDecision(BaseModel):
     next: list[str]
     reason: str
-    source: Literal["triage", "llm", "fallback_table", "guard", "validator"] = "llm"
+    source: Literal["triage", "llm", "fallback_table", "guard", "validator", "reviewer"] = "llm"
     round: int = 0
     at: datetime = Field(default_factory=_now)
 
@@ -134,6 +134,8 @@ class HumanDecision(BaseModel):
     decision: Literal["approve", "reject", "more_info"]
     user_id: str
     reason: str = ""
+    stage: Literal["review", "mlro"] = "review"  # mlro = four-eyes checker on a SAR draft
+    roles: list[str] = []
     at: datetime = Field(default_factory=_now)
 
 
@@ -145,6 +147,7 @@ class ToolCallRecord(BaseModel):
     status: Literal["success", "denied", "error", "cached"]
     latency_ms: float = 0
     error: str | None = None
+    flags: list[str] = []  # guardrail flags, e.g. possible_prompt_injection:<pattern>
     at: datetime = Field(default_factory=_now)
 
 
@@ -176,7 +179,8 @@ class InvestigationCase(BaseModel):
     evidence: list[EvidenceItem] = []
     report: dict[str, Any] | None = None
     validation: ValidationResult | None = None
-    human_decision: HumanDecision | None = None
+    human_decision: HumanDecision | None = None  # the latest decision
+    approvals: list[HumanDecision] = []  # every decision, in order (maker, checker, more_info ...)
     tool_calls: list[ToolCallRecord] = []
     budget: BudgetUsage = Field(default_factory=BudgetUsage)
     errors: list[ErrorRecord] = []

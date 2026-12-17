@@ -6,14 +6,18 @@
                                └───────────────────────────┘                       │
                     supervisor ─FINISH─► compliance_reporting      prepare_approval ◄┤
                                                                    human_approval    └► dead_letter
-                                                                   (interrupt)
-                                                                   finalise
+                                                                   (interrupt: review)
+               reopen ◄─more_info─ human_approval ─draft_sar approved─► prepare_mlro
+        (specialists answer the reviewer, once)  │          mlro_approval (interrupt: four-eyes check)
+                                                 └──────► finalise ◄──────┘
 
 - The Supervisor picks the specialists; when it picks both they run in parallel and join.
 - Graph state holds plain JSON so every step can be checkpointed (SQLite) and resumed.
 - List and dict fields use reducers, so parallel agents append to the shared case instead of
   overwriting each other.
 - Guards: supervisor steps, specialist rounds, runs per specialist, case token and time budgets.
+- Human approval (Day 7): role-checked decisions (approval.py), four-eyes on SAR drafts, one
+  `more_info` loop-back.
 - Failures: node retries for transient errors, a secondary model for agents, the routing table for
   the Supervisor, and a dead-letter queue when a case cannot be finished.
 """
@@ -56,6 +60,8 @@ from fincrime.case.state import (
 from fincrime.config import get_settings
 from fincrime.db.models import Base, DeadLetter
 from fincrime.db.session import session_scope
+from fincrime.guardrails.output import check_report
+from fincrime.guardrails.pii import redact
 from fincrime.orchestrator import supervisor as sup
 from fincrime.services import access
 from fincrime.services.preprocess import preprocess
@@ -125,6 +131,8 @@ class CaseGraphState(TypedDict, total=False):
     repairs: int
     next_node: str
     human_decision: dict | None
+    approvals: Annotated[list, _concat]  # HumanDecision JSON, every pause answered (Day 7)
+    more_info_used: int
 
 
 def to_case(s: CaseGraphState) -> InvestigationCase:
@@ -145,6 +153,7 @@ def to_case(s: CaseGraphState) -> InvestigationCase:
         budget=s.get("budget") or {},
         validation=s.get("validation"),
         human_decision=s.get("human_decision"),
+        approvals=s.get("approvals", []),
     )
     return InvestigationCase.model_validate(data)
 
@@ -182,6 +191,7 @@ def preprocess_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]
         "repairs": 0,
         "validation": None,
         "human_decision": None,
+        "more_info_used": 0,
     }
 
 
@@ -341,7 +351,8 @@ def compliance_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]
 
 
 def validate(case: InvestigationCase) -> ValidationResult:
-    """Deterministic checks on the final report (more checks, e.g. PII and tipping-off, on Day 7)."""
+    """Deterministic business checks on the final report. The Day 7 guardrail checks (tipping-off,
+    data leaks, prompt injection) are added in `validate_node` because they need the database."""
     issues, warnings = [], []
     comp: AgentFinding | None = case.findings.get("compliance_reporting")
     if comp is None or not comp.complete:
@@ -384,6 +395,15 @@ def validate(case: InvestigationCase) -> ValidationResult:
 def validate_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
     case = to_case(state)
     result = validate(case)
+    if case.findings.get("compliance_reporting"):
+        # Day 7 guardrails: tipping-off, data leaks, injection consistency (guardrails/output.py)
+        with _session(runtime.context) as db:
+            issues, warnings = check_report(db, case)
+        result = ValidationResult(
+            passed=result.passed and not issues,
+            issues=result.issues + issues,
+            warnings=result.warnings + warnings,
+        )
     repairs = state.get("repairs", 0)
     out: dict[str, Any] = {"validation": result.model_dump(mode="json")}
     if result.passed:
@@ -431,19 +451,108 @@ def prepare_approval_node(state: CaseGraphState, runtime: Runtime[OrchestratorCo
     return {"status": "awaiting_approval"}
 
 
-def human_approval_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
+def _pause(state: CaseGraphState, stage: str) -> dict[str, Any]:
+    """What the human sees at an approval pause; also what the decision rules check (approval.py)."""
     case = to_case(state)
     comp = case.findings.get("compliance_reporting")
-    answer = interrupt(
-        {
-            "case_id": case.case_id,
-            "recommendation": comp.recommendation if comp else None,
-            "validation": state.get("validation"),
-            "question": "approve | reject | more_info",
-        }
-    )
-    decision = HumanDecision.model_validate(answer)
-    return {"human_decision": decision.model_dump(mode="json")}
+    approvals = state.get("approvals") or []
+    maker = next((a["user_id"] for a in reversed(approvals) if a["decision"] == "approve"), None)
+    return {
+        "case_id": case.case_id,
+        "stage": stage,
+        "recommendation": comp.recommendation if comp else None,
+        "risk_tier": case.risk.tier if case.risk else None,
+        "validation": state.get("validation"),
+        "more_info_used": state.get("more_info_used", 0),
+        "maker": maker if stage == "mlro" else None,
+        "question": "approve | reject | more_info",
+    }
+
+
+def _answer(state: CaseGraphState, stage: str) -> dict:
+    answer = interrupt(_pause(state, stage))
+    decision = HumanDecision.model_validate({**answer, "stage": stage}).model_dump(mode="json")
+    return {"human_decision": decision, "approvals": [decision]}
+
+
+def human_approval_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
+    return _answer(state, "review")
+
+
+def after_review(state: CaseGraphState) -> str:
+    d = state["human_decision"]
+    if d["decision"] == "more_info":
+        return "reopen"
+    comp = (state.get("findings") or {}).get("compliance_reporting") or {}
+    if d["decision"] == "approve" and comp.get("recommendation") == "draft_sar":
+        return "prepare_mlro"
+    return "finalise"
+
+
+def prepare_mlro_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
+    """Four-eyes rule (7.2): the analyst's approval of a SAR draft is the maker's sign-off."""
+    ctx = runtime.context
+    case = to_case(state)
+    case.status = "awaiting_mlro"
+    d = case.human_decision
+    with _session(ctx) as db:
+        save(db, case)
+        record(
+            db,
+            actor_type="user",
+            actor_id=d.user_id,
+            action="sar_maker_approval",
+            case_id=case.case_id,
+            outcome="success",
+            params={"reason": d.reason, "next": "MLRO check (four-eyes)"},
+        )
+    return {"status": "awaiting_mlro"}
+
+
+def mlro_approval_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
+    return _answer(state, "mlro")
+
+
+def after_mlro(state: CaseGraphState) -> str:
+    return "reopen" if state["human_decision"]["decision"] == "more_info" else "finalise"
+
+
+def reopen_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) -> dict:
+    """`more_info`: the specialists that worked on the case answer the reviewer's question, then
+    Compliance & Reporting rewrites the report and the case comes back for approval."""
+    ctx = runtime.context
+    d = state["human_decision"]
+    ran = [a for a in sup.SPECIALISTS if a in (state.get("findings") or {})] or ["investigator"]
+    question = f"The human reviewer ({d['user_id']}) asked for more information: {d['reason']}"
+    with _session(ctx) as db:
+        record(
+            db,
+            actor_type="user",
+            actor_id=d["user_id"],
+            action="case_decision",
+            case_id=state["case_id"],
+            outcome="success",
+            params={"decision": "more_info", "stage": d["stage"], "reason": d["reason"], "agents": ran},
+        )
+    return {
+        "status": "in_analysis",
+        "pending": ran,
+        "requests": dict.fromkeys(ran, question),
+        "round": state.get("round", 0) + 1,
+        "repairs": 0,
+        "validation": None,
+        "more_info_used": state.get("more_info_used", 0) + 1,
+        "plan": _dump(
+            [
+                RoutingDecision(
+                    next=ran,
+                    reason=f"Reviewer asked for more information: {d['reason']}"[:600],
+                    source="reviewer",
+                    round=state.get("round", 0),
+                )
+            ]
+        ),
+    }
 
 
 STATUS_ON_APPROVE = {
@@ -461,7 +570,7 @@ def finalise_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) 
     if d and d.decision == "approve" and comp and comp.recommendation:
         status = STATUS_ON_APPROVE[comp.recommendation]
     else:
-        status = "in_analysis"  # rejected or more info: back to the analyst (loop-back on Day 7)
+        status = "in_analysis"  # rejected: back to the analyst, who can start a fresh run
     case.status = status
     with _session(ctx) as db:
         save(db, case)
@@ -472,7 +581,13 @@ def finalise_node(state: CaseGraphState, runtime: Runtime[OrchestratorContext]) 
             action="case_decision",
             case_id=case.case_id,
             outcome="success",
-            params={"decision": d.decision if d else None, "status": status, "reason": d.reason if d else ""},
+            params={
+                "decision": d.decision if d else None,
+                "stage": d.stage if d else None,
+                "status": status,
+                "reason": d.reason if d else "",
+                "approvers": [a.user_id for a in case.approvals if a.decision == "approve"],
+            },
         )
     return {"status": status}
 
@@ -494,7 +609,7 @@ def add_dead_letter(db: Session, case_id: str, stage: str, error: str, user_id: 
         DeadLetter(
             case_id=case_id,
             stage=stage,
-            error=error[:4000],
+            error=redact(error)[:4000],
             resumable=resumable,
             created_by=user_id,
             created_at=datetime.now(UTC).replace(tzinfo=None, microsecond=0),
@@ -533,6 +648,9 @@ def build_graph(checkpointer: SqliteSaver | None = None):
     g.add_node("validate", validate_node)
     g.add_node("prepare_approval", prepare_approval_node, retry_policy=RETRY)
     g.add_node("human_approval", human_approval_node)
+    g.add_node("prepare_mlro", prepare_mlro_node, retry_policy=RETRY)
+    g.add_node("mlro_approval", mlro_approval_node)
+    g.add_node("reopen", reopen_node, retry_policy=RETRY)
     g.add_node("finalise", finalise_node, retry_policy=RETRY)
     g.add_node("dead_letter", dead_letter_node, retry_policy=RETRY)
 
@@ -551,7 +669,10 @@ def build_graph(checkpointer: SqliteSaver | None = None):
         ["compliance_reporting", "prepare_approval", "dead_letter"],
     )
     g.add_edge("prepare_approval", "human_approval")
-    g.add_edge("human_approval", "finalise")
+    g.add_conditional_edges("human_approval", after_review, ["reopen", "prepare_mlro", "finalise"])
+    g.add_edge("prepare_mlro", "mlro_approval")
+    g.add_conditional_edges("mlro_approval", after_mlro, ["reopen", "finalise"])
+    g.add_conditional_edges("reopen", lambda s: list(s["pending"]), ["investigator", "kyc_screening"])
     g.add_edge("finalise", END)
     g.add_edge("dead_letter", END)
     return g.compile(checkpointer=checkpointer)

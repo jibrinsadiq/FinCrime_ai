@@ -142,7 +142,7 @@ def run_agent(
             if tc["name"] == SUBMIT:
                 try:
                     sub = schema.model_validate(tc["args"])
-                    errors = validate(ctx.db, ctx.principal, sub, "\n".join(seen))
+                    errors = validate(ctx.db, ctx.principal, sub, "\n".join(seen), scope=ctx.scope_customers)
                 except ValidationError as e:
                     errors = [f"{'.'.join(map(str, err['loc']))}: {err['msg']}" for err in e.errors()[:8]]
                 if errors:

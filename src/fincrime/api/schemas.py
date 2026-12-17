@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -83,10 +83,21 @@ class MeOut(BaseModel):
     permissions: list[str]
 
 
+class DecisionIn(BaseModel):
+    decision: Literal["approve", "reject", "more_info"]
+    reason: str = Field(
+        default="",
+        max_length=2000,
+        description="Required for reject, more_info (the question) and closing a false positive",
+    )
+
+
 class RunOut(BaseModel):
     case_id: str
     status: str
     awaiting_approval: bool
+    pause: dict[str, Any] | None = None  # open approval pause: stage (review | mlro), recommendation ...
+    approvals: list[dict[str, Any]] = []
     next: list[str] = []
     error: str | None = None
     risk: dict[str, Any] | None = None

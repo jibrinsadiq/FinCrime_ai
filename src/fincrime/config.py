@@ -54,6 +54,18 @@ class Settings(BaseSettings):
     # Day 6: XGBoost risk model (decision D18)
     risk_model_dir: str | None = None  # default: <active data dir>/models
 
+    # Day 7: evaluation (decision D19)
+    judge_model: str | None = None  # LLM judge for faithfulness/relevance; default: llm_model
+    eval_workers: int = 3  # golden cases run in parallel by `fincrime eval --mode live`
+    # USD per 1M tokens (input, output). Check https://openai.com/api/pricing before relying on costs.
+    llm_prices: dict[str, list[float]] = Field(
+        default_factory=lambda: {
+            "gpt-4.1-mini": [0.40, 1.60],
+            "gpt-4o-mini": [0.15, 0.60],
+            "gpt-4.1": [2.00, 8.00],
+        }
+    )
+
     # Data
     data_size: Literal["small", "full"] = "small"
     data_seed: int = 42

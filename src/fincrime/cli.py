@@ -7,7 +7,8 @@ uv run fincrime serve [--port 8000]                          start the API
 uv run fincrime verify-audit                                 check the audit log hash chain
 uv run fincrime investigate CASE-00001                       Day 3: the 3 specialists in a fixed order
 uv run fincrime run CASE-00001 [--fresh] [--resume]          Day 4: Supervisor graph, step-by-step output
-uv run fincrime decide CASE-00001 approve --reason "..."     answer the human approval pause
+uv run fincrime decide CASE-00001 approve --reason "..."     Day 7: answer an approval pause (role-checked,
+                                                             four-eyes on SAR drafts, more_info once)
 uv run fincrime dead-letters                                 cases that need manual investigation
 uv run fincrime index [--force]                              Day 5: build the knowledge index (Qdrant)
 uv run fincrime search "query" [--user USR-001] [--types policy,regulation] [--mode bm25]
@@ -15,6 +16,7 @@ uv run fincrime eval-retrieval [--k 5]                       Day 5: retrieval me
 uv run fincrime train-risk [--quick] [--no-card]             Day 6: train the XGBoost risk model + model card
 uv run fincrime risk CASE-00001 [--user USR-004]             Day 6: risk score with SHAP explanation
 uv run fincrime report CASE-00001 [--format md,pdf] [--out reports/]   Day 6: SAR-style case report
+uv run fincrime eval [--mode mock|live] [--publish]          Day 7: evaluation harness with thresholds
 """
 
 from __future__ import annotations
@@ -29,10 +31,12 @@ from fincrime.config import get_settings
 
 
 def _users() -> list[dict]:
+    from fincrime.data.loader import ensure_extra_users
     from fincrime.db.models import User
     from fincrime.db.session import session_scope
 
     for db in session_scope(get_settings().db_url()):
+        ensure_extra_users(db)
         return [
             {c.name: getattr(u, c.name) for c in User.__table__.columns} for u in db.scalars(select(User))
         ]
@@ -84,6 +88,14 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument(
         "--modes", default=None, help="comma-separated subset of bm25,vector,hybrid,hybrid_rerank"
     )
+    evp = sub.add_parser(
+        "eval", help="Day 7 evaluation harness: all layers, thresholds, JSON + Markdown report"
+    )
+    evp.add_argument("--mode", choices=["mock", "live"], default="mock")
+    evp.add_argument("--workers", type=int, default=None, help="golden cases run in parallel (live)")
+    evp.add_argument("--cases", type=int, default=None, help="only the first N golden cases (live)")
+    evp.add_argument("--no-redteam-live", action="store_true", help="skip the live red-team run")
+    evp.add_argument("--publish", action="store_true", help="also copy the Markdown report to docs/")
     tr = sub.add_parser("train-risk", help="train the XGBoost risk model on the active dataset (Day 6)")
     tr.add_argument("--quick", action="store_true", help="skip the grid search (fixed parameters)")
     tr.add_argument(
@@ -138,6 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         return _run(args)
     elif args.cmd in ("index", "search", "eval-retrieval"):
         return _knowledge(args)
+    elif args.cmd == "eval":
+        return _eval(args)
     elif args.cmd == "dead-letters":
         return _dead_letters()
     elif args.cmd in ("train-risk", "risk", "report"):
@@ -288,8 +302,23 @@ def _run(args: argparse.Namespace) -> int:
         return 1
     ctx = live_context(p)
     if args.cmd == "decide":
+        from fincrime.auth.policy import PermissionDenied
+        from fincrime.orchestrator.approval import DecisionError
+
         decision = {"decision": args.decision, "reason": args.reason}
-        res = run_case(args.case_id, ctx, "decide", decision=decision, on_event=_print_event)
+        try:
+            res = run_case(args.case_id, ctx, "decide", decision=decision, on_event=_print_event)
+        except PermissionDenied as e:
+            print(f"Refused for {args.user}: {e}", file=sys.stderr)
+            return 3
+        except (DecisionError, ValueError) as e:
+            print(f"Not accepted: {e}", file=sys.stderr)
+            return 2
+        if res.pause and res.pause.get("stage") == "mlro":
+            print(
+                "\nSAR draft approved by the maker. Four-eyes rule: a different MLRO must now run\n"
+                f'  uv run fincrime decide {args.case_id} approve --user <MLRO id> --reason "..."'
+            )
     else:
         mode = "resume" if args.resume else "start"
         res = run_case(args.case_id, ctx, mode, fresh=args.fresh, on_event=_print_event)
@@ -308,6 +337,41 @@ def _run(args: argparse.Namespace) -> int:
         if res.awaiting_approval:
             print(f'\nWaiting for approval: uv run fincrime decide {c.case_id} approve --reason "..."')
     return 0 if res.status != "failed" else 3
+
+
+def _eval(args: argparse.Namespace) -> int:
+    import os
+    import shutil
+
+    from fincrime.config import PROJECT_ROOT
+
+    if args.mode == "live":
+        os.environ["APP_MODE"] = "live"  # real embedder and reranker too
+        get_settings.cache_clear()
+        if get_settings().openai_api_key is None:
+            print("OPENAI_API_KEY is not set in .env; use --mode mock", file=sys.stderr)
+            return 2
+        print(
+            "Live eval: every golden case is re-run from scratch (earlier runs of those cases are replaced)."
+        )
+    from fincrime.evaluation import harness
+
+    rep = harness.run(
+        args.mode, workers=args.workers, cases=args.cases, redteam_live=not args.no_redteam_live
+    )
+    out = get_settings().active_data_dir() / "eval"
+    j, m = harness.write(rep, out)
+    print()
+    for t in rep["thresholds"]:
+        if t["status"] != "skipped":
+            print(f"  {t['status']:<6} {t['metric']:<38} {t['value']!s:<10} target {t['op']} {t['target']}")
+    print(f"\n{'PASSED' if rep['passed'] else 'FAILED: ' + ', '.join(rep['gate_failures'])}")
+    print(f"Report: {m}\n        {j}")
+    if args.publish:
+        dest = PROJECT_ROOT / "docs" / "15_eval_report.md"
+        shutil.copyfile(m, dest)
+        print(f"Copied to {dest}")
+    return 0 if rep["passed"] else 1
 
 
 def _dead_letters() -> int:

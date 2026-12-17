@@ -116,3 +116,17 @@ def generate_and_load(
     summary["database"] = str(db_path)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
     return summary
+
+
+def ensure_extra_users(db: Any) -> int:
+    """Add users introduced after a database was generated (e.g. the Day 7 deputy MLRO)."""
+    from fincrime.data.generator import EXTRA_USERS
+
+    added = 0
+    for u in EXTRA_USERS:
+        if db.get(m.User, u["user_id"]) is None:
+            db.add(m.User(**u))
+            added += 1
+    if added:
+        db.commit()
+    return added

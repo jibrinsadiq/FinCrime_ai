@@ -23,13 +23,19 @@ Evaluation runs offline (golden dataset, in CI) and online (production traces + 
 - Retrieval eval questions with labelled relevant chunks (Day 5).
 - Attack cases for security eval (Day 7).
 
-## 7.3 Tooling
+## 7.3 Implementation (Day 7, D19)
+`uv run fincrime eval --mode mock|live` (`src/fincrime/evaluation/harness.py`) runs every layer above and writes `data/generated/<size>/eval/eval_<mode>_<time>.{json,md}`; `--publish` copies the Markdown to `docs/15_eval_report.md`. The command exits with code 1 when a gated metric fails.
+- **mock** (free, CI): retrieval with the offline embedder, routing table, detection model results, red team with an obedient fake model (60 attacks: 4 surfaces × 15 variants), injection-detector false positives on all real texts, unauthorised-access matrix (7 users × endpoints × records, expected answers from an independent restatement of the rules), API latency.
+- **live**: all of the above with real embeddings and reranker, plus the full graph on every golden case (3 at a time): routing, tool and parameter accuracy, task completion, correctness (typology match + recommendation), citation accuracy, evidence coverage, per-typology precision/recall, per-stage and case P50/P95, cost per successful case from the price table in `config.py`, an LLM judge (temperature 0, structured output) for faithfulness, relevance and citation support, and a live red team compared with a clean baseline run.
+- **Precision@5** is reported, not gated: the labels give most questions one or two relevant passages, so the best possible P@5 is about 0.26.
+
+## 7.4 Tooling
 - `pytest` eval suites (`tests/eval/`) producing a JSON + Markdown report.
 - RAGAS / DeepEval style metrics or own implementations for faithfulness and relevance.
 - LLM-as-judge with fixed rubrics, temperature 0, different model family where possible; judge spot-checked by human on a sample.
 - Results stored per run with git SHA, model versions, prompt versions, index version for comparison over time.
 
-## 7.4 Online evaluation (production design)
+## 7.5 Online evaluation (production design)
 - Sample N% of live cases for judge scoring of faithfulness and citation accuracy.
 - Drift monitoring: risk score distribution, feature drift (PSI), retrieval hit rates.
 - Analyst feedback loop: rejections and edits feed the next eval set.

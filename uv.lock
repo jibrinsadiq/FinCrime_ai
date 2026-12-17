@@ -667,12 +667,13 @@ wheels = [
 
 [[package]]
 name = "fincrime-ai"
-version = "0.4.0"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "faker" },
     { name = "fastapi" },
     { name = "fpdf2" },
+    { name = "httpx" },
     { name = "jinja2" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
@@ -709,6 +710,7 @@ requires-dist = [
     { name = "faker", specifier = ">=25.0" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "fpdf2", specifier = ">=2.8" },
+    { name = "httpx", specifier = ">=0.27" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "langchain-core", specifier = ">=1.9.4" },
     { name = "langchain-openai", specifier = ">=1.8.9" },
