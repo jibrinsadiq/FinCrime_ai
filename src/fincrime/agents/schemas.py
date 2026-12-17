@@ -95,7 +95,25 @@ def _exists(db: Session, p: Principal, ref: str) -> bool:
     return db.get(model, ref) is not None
 
 
-def validate(db: Session, p: Principal, sub: SpecialistSubmission, seen_text: str) -> list[str]:
+def _in_scope(db: Session, ref: str, scope: set[str]) -> bool:
+    """Day 7 (found by the red-team suite): an id that appears in a denied-tool message or in injected
+    text counts as "seen", so customer, account and transaction ids must also belong to the case."""
+    prefix = ref.split("-")[0]
+    if prefix == "CUS":
+        return ref in scope
+    if prefix == "ACC":
+        acct = db.get(Account, ref)
+        return acct is not None and acct.customer_id in scope
+    if prefix == "TXN":
+        t = db.get(Transaction, ref)
+        acct = db.get(Account, t.account_id) if t else None
+        return acct is not None and acct.customer_id in scope
+    return True
+
+
+def validate(
+    db: Session, p: Principal, sub: SpecialistSubmission, seen_text: str, scope: set[str] | None = None
+) -> list[str]:
     errors = []
     refs = [e.ref for e in sub.evidence]
     texts = [sub.summary]
@@ -107,6 +125,8 @@ def validate(db: Session, p: Principal, sub: SpecialistSubmission, seen_text: st
             errors.append(f"'{ref}' is not a valid id format")
         elif not _exists(db, p, ref):
             errors.append(f"{ref} does not exist or is not accessible")
+        elif scope is not None and not _in_scope(db, ref, scope):
+            errors.append(f"{ref} is outside this case; cite only the case's customers and their accounts")
         elif ref not in seen_text:
             errors.append(
                 f"{ref} was not in any tool result or case data you received; cite only what you saw"

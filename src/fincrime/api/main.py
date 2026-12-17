@@ -27,6 +27,7 @@ from fincrime.auth.tokens import Principal, TokenError, jwks, validate_token
 from fincrime.config import get_settings
 from fincrime.db.models import Account, Alert, Case, Customer, IdempotencyKey, Transaction
 from fincrime.db.session import session_scope
+from fincrime.guardrails.pii import install_log_redaction
 from fincrime.llm.client import LLMConfigError
 from fincrime.orchestrator import (
     OrchestratorContext,
@@ -38,14 +39,24 @@ from fincrime.orchestrator import (
 )
 from fincrime.orchestrator import run_case as orchestrate
 
-from .schemas import AlertOut, CaseCreate, CaseOut, CustomerOut, MeOut, RunOut, TransactionOut
+from .schemas import (
+    AlertOut,
+    CaseCreate,
+    CaseOut,
+    CustomerOut,
+    DecisionIn,
+    MeOut,
+    RunOut,
+    TransactionOut,
+)
 
 app = FastAPI(
     title="FinCrime AI",
-    version="0.4.0",
+    version="0.7.0",
     description="Multi-agent financial crime investigation platform (synthetic data).",
 )
 bearer = HTTPBearer(auto_error=False)
+install_log_redaction()  # Day 7: PII redaction on the fincrime loggers
 
 
 def get_db() -> Iterator[Session]:
@@ -314,6 +325,8 @@ def _run_out(case_id: str, res: RunResult) -> RunOut:
         case_id=case_id,
         status=res.status,
         awaiting_approval=res.awaiting_approval,
+        pause=res.pause,
+        approvals=[a.model_dump(mode="json") for a in c.approvals] if c else [],
         next=res.next,
         error=res.error,
         risk=c.risk.model_dump() if c and c.risk else None,
@@ -386,6 +399,62 @@ def get_case_run(case_id: str, p: User, db: DB) -> RunOut:
         raise HTTPException(404, "this case has not been run yet")
     _audit(db, p, "get_case_run", "success", {"case_id": case_id}, case_id=case_id)
     return _run_out(case_id, res)
+
+
+@app.post("/cases/{case_id}/decision", response_model=RunOut)
+def decide_case(
+    case_id: str,
+    body: DecisionIn,
+    p: User,
+    db: DB,
+    factory: Annotated[ContextFactory, Depends(get_orchestrator_context)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=128)],
+) -> RunOut | JSONResponse:
+    """Answer a case's approval pause (Day 7): `approve`, `reject` or `more_info`.
+
+    Role checks per recommendation and the four-eyes rule on SAR drafts are in
+    `orchestrator/approval.py`. Retrying with the same `Idempotency-Key` and body returns the first
+    answer without deciding twice; the same key with a different body is refused (409)."""
+    from fincrime.orchestrator.approval import DecisionError
+
+    params = {"case_id": case_id, **body.model_dump()}
+    _require(db, p, "cases:decide_routine", "case_decision", params)  # finer rules in approval.py
+    row = db.get(Case, case_id)
+    if row is None or not policy.can_see_case(p, row):
+        _audit(db, p, "case_decision", "denied", params, case_id=case_id)
+        raise Denied("case not found or not permitted")
+    req_hash = hashlib.sha256(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    prior = db.get(IdempotencyKey, idempotency_key)
+    if prior is not None:
+        if prior.user_id != p.user_id or prior.request_hash != req_hash:
+            raise HTTPException(409, "Idempotency-Key already used for a different request")
+        return JSONResponse(status_code=200, content=prior.response_json, headers={"Idempotent-Replay": "1"})
+    try:
+        ctx = factory(p)
+    except LLMConfigError as e:
+        if body.decision == "more_info":  # only more_info runs the agents again
+            raise HTTPException(503, f"LLM not configured: {e}") from e
+        ctx = OrchestratorContext(principal=p, llm_for=lambda _agent: None)
+    try:
+        res = orchestrate(case_id, ctx, "decide", decision=body.model_dump())
+    except policy.PermissionDenied as e:
+        _audit(db, p, "case_decision", "denied", params, case_id=case_id)
+        raise Denied(str(e)) from e
+    except (DecisionError, ValueError) as e:
+        _audit(db, p, "case_decision", "rejected", params, case_id=case_id)
+        raise HTTPException(409, str(e)) from e
+    out = _run_out(case_id, res)
+    db.add(
+        IdempotencyKey(
+            key=idempotency_key,
+            user_id=p.user_id,
+            request_hash=req_hash,
+            response_json=json.loads(out.model_dump_json()),
+            created_at=datetime.now(UTC).replace(tzinfo=None, microsecond=0),
+        )
+    )
+    _audit(db, p, "case_decision", "success", params, case_id=case_id)  # commits the key too
+    return out
 
 
 def _case_for_report(db: Session, p: Principal, case_id: str, action: str):

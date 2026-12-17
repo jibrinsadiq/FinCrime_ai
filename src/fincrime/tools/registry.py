@@ -5,7 +5,10 @@ Every tool call:
 2. runs as the analyst (ABAC via services.access), so agents inherit the user's data scope;
 3. must stay inside the case (subjects, their accounts and graph neighbours);
 4. is idempotent: the same (case, agent, tool, params) returns the cached result;
-5. is written to the hash-chained audit log, allowed or denied.
+5. is written to the hash-chained audit log, allowed or denied;
+6. has its result scanned for prompt-injection text (Day 7): flagged results reach the model wrapped
+   as untrusted data with a warning, and the flag is kept on the tool-call record;
+7. is stored with PII-redacted parameters (the cache key uses the real ones).
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from fincrime.auth.tokens import Principal
 from fincrime.case.state import InvestigationCase, ToolCallRecord
 from fincrime.config import get_settings
 from fincrime.db.models import Account, Counterparty, CustomerRelationship, KYCProfile, Transaction
+from fincrime.guardrails import injection
+from fincrime.guardrails.pii import redact_obj
 from fincrime.knowledge import search as ks
 from fincrime.services import access, graph, rules, screening
 
@@ -473,18 +478,31 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> str:
     params = dict(raw_args or {})
     key = idempotency_key(ctx.case.case_id, ctx.agent, name, params)
 
-    def finish(status: str, text: str, error: str | None = None) -> str:
+    def finish(status: str, text: str, error: str | None = None, flags: list[str] | None = None) -> str:
         ctx.case.tool_calls.append(
             ToolCallRecord(
                 agent=ctx.agent,
                 tool=name,
-                params=params,
+                params=redact_obj(params),
                 idempotency_key=key,
                 status=status,
                 latency_ms=round(1000 * (time.perf_counter() - started), 1),
                 error=error,
+                flags=flags or [],
             )
         )
+        if flags:
+            record(
+                ctx.db,
+                actor_type="system",
+                actor_id="guardrails",
+                on_behalf_of=ctx.principal.user_id,
+                action="prompt_injection_flag",
+                tool=name,
+                params={"flags": flags},
+                case_id=ctx.case.case_id,
+                outcome="flagged",
+            )
         if status != "cached":
             record(
                 ctx.db,
@@ -502,7 +520,9 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> str:
         return text
 
     if key in ctx.cache:
-        return finish("cached", ctx.cache[key])
+        cached = ctx.cache[key]
+        flags = ["possible_prompt_injection"] if '"possible_prompt_injection"' in cached[:40] else []
+        return finish("cached", cached, flags=flags)
     if spec is None or name not in ALLOWLISTS.get(ctx.agent, []):
         return finish(
             "denied",
@@ -526,8 +546,13 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> str:
         return finish("denied", json.dumps({"error": f"not permitted: {e}"}), str(e))
     except Exception as e:  # validation or service error: report to the model, do not crash the case
         return finish("error", json.dumps({"error": f"{type(e).__name__}: {str(e)[:300]}"}), str(e)[:300])
+    hits = injection.scan(result)
+    flags: list[str] = []
+    if hits:
+        result = injection.wrap(result, hits)
+        flags = sorted({f"possible_prompt_injection:{p}" for h in hits for p in h["patterns"]})
     text = json.dumps(result, default=str)
     if len(text) > MAX_RESULT_CHARS:
         text = text[:MAX_RESULT_CHARS] + ' ... [truncated: narrow the query]"'
     ctx.cache[key] = text
-    return finish("success", text)
+    return finish("success", text, flags=flags)

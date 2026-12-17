@@ -10,12 +10,13 @@
 ## 8.2 Human-in-the-loop
 | Decision | Who | Control |
 |---|---|---|
-| Close as false positive | L1 analyst | Approve in UI with reason |
-| Escalate to L2 / MLRO | L1/L2 analyst | Approve with reason |
-| Draft SAR → submit | MLRO / authorised role | Four-eyes: maker (analyst) + checker (MLRO) |
+| Close as false positive | L1 analyst (L2+ when the risk tier is high) | Approve with reason |
+| Escalate to L2 / MLRO | L1/L2 analyst | Approve |
+| Draft SAR → submit | Maker: L2 or MLRO; checker: a different MLRO | Four-eyes: two approvals by two different people |
+| Reject / ask for more information | L1+ | Reason (or question) required; `more_info` once per case |
 | Override risk score | L2+ | Override reason mandatory, logged |
 
-Implemented with LangGraph `interrupt()`; decision API requires a role check and idempotency key.
+Implemented on Day 7 (D19) with two LangGraph `interrupt()` pauses (`review`, then `mlro` for SAR drafts) and `POST /cases/{id}/decision` with an `Idempotency-Key` header. The rules live in `src/fincrime/orchestrator/approval.py` and are enforced before the paused graph resumes; permissions `cases:decide_routine` (L1+), `cases:decide` (L2, MLRO) and `sar:approve` (MLRO). A second MLRO (USR-007) exists in the mock directory so the four-eyes rule can be shown.
 
 ## 8.3 Model risk management
 - **Model inventory:** XGBoost model, LLMs (by version), embedding model, reranker, prompts treated as versioned artefacts.
@@ -33,8 +34,8 @@ Implemented with LangGraph `interrupt()`; decision API requires a role check and
 ## 8.5 Guardrails
 | Guardrail | Type |
 |---|---|
-| Input sanitisation: treat documents, memos and media as data, strip/flag instruction-like text | Deterministic + classifier |
-| PII redaction in logs/traces | Deterministic (e.g. Presidio) |
+| Input sanitisation: treat documents, memos and media as data, flag instruction-like text (Day 7: `guardrails/injection.py`, flagged tool results wrapped as untrusted) | Deterministic |
+| PII redaction in logs/traces (Day 7: `guardrails/pii.py`, patterns + known customer names; no Presidio dependency) | Deterministic |
 | Output schema validation | Deterministic (Pydantic) |
 | Citation validation | Deterministic + judge |
 | Prohibited content (tipping-off language, customer-facing disclosure of SAR) | Rule + classifier |

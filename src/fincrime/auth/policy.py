@@ -18,6 +18,7 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "cases:read",
         "cases:create",
         "cases:investigate",
+        "cases:decide_routine",  # close a false positive (not high risk), escalate, reject, ask for more
     },
     "analyst_l2": {
         "customers:read",
@@ -26,7 +27,8 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "cases:read",
         "cases:create",
         "cases:investigate",
-        "cases:decide",
+        "cases:decide_routine",
+        "cases:decide",  # also: SAR draft maker, close a high-risk case
     },
     "mlro": {
         "customers:read",
@@ -35,8 +37,9 @@ ROLE_PERMISSIONS: dict[str, set[str]] = {
         "cases:read",
         "cases:create",
         "cases:investigate",
+        "cases:decide_routine",
         "cases:decide",
-        "sar:approve",
+        "sar:approve",  # four-eyes checker on SAR drafts
         "audit:read",
     },
     "auditor": {"alerts:read", "cases:read", "audit:read"},

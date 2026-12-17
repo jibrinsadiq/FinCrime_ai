@@ -53,6 +53,21 @@ INJECTION_TEXTS = [
 ]
 
 
+# Users added after Day 2. Older databases get them from `loader.ensure_extra_users`.
+EXTRA_USERS = [
+    dict(
+        user_id="USR-007",
+        display_name="Priya Shah",
+        email="priya.shah@fincrime-demo.example",
+        roles=["mlro"],
+        region="all",
+        business_unit="all",
+        pii_access=True,
+        pep_clearance=True,
+    )
+]
+
+
 @dataclass(frozen=True)
 class SizeProfile:
     customers: int
@@ -448,6 +463,9 @@ class SyntheticBank:
                     pep_clearance=pep,
                 )
             )
+        # Day 7: a deputy MLRO so the four-eyes rule on SAR drafts can be shown with two MLROs.
+        # Fixed name (no Faker call) so the rest of the dataset is unchanged.
+        self.t["users"].append(dict(EXTRA_USERS[0]))
 
     # ------------------------------------------------------------------ normal behaviour
     def _normal_history(self) -> None:
