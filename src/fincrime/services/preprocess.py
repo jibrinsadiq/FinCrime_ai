@@ -78,5 +78,5 @@ def preprocess(db: Session, p: Principal, case_id: str) -> InvestigationCase:
         ),
         deterministic=det,
     )
-    case.risk = risk.score(det)
+    case.risk = risk.score(det, db, accounts, list(row.alert_ids))
     return case

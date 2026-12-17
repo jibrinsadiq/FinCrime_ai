@@ -20,6 +20,9 @@ uv run fincrime dead-letters         # cases that need manual investigation
 uv run fincrime index                # Day 5: build the knowledge index (embedded Qdrant; OpenAI embeddings)
 uv run fincrime search "tipping-off" --user USR-001   # hybrid search as a mock user (ACL applied)
 uv run fincrime eval-retrieval       # Day 5: Precision/Recall@5, MRR, NDCG@5 + ACL leak check
+uv run fincrime train-risk           # Day 6: train the XGBoost risk model (+ SHAP chart and model card)
+uv run fincrime risk CASE-00011      # Day 6: case risk score with its top SHAP factors
+uv run fincrime report CASE-00011    # Day 6: SAR-style report as Markdown + PDF (data/generated/<size>/reports/)
 docker compose up -d qdrant          # optional: Qdrant server; then set QDRANT_URL=http://localhost:6333
 uv run pytest                        # tests
 uv run ruff check src tests          # lint
@@ -29,6 +32,7 @@ Call the API with the token, for example:
 ```bash
 curl -H "Authorization: Bearer <token>" http://127.0.0.1:8000/alerts
 curl -X POST -H "Authorization: Bearer <token>" "http://127.0.0.1:8000/cases/CASE-00011/run?stream=true"
+curl -H "Authorization: Bearer <token>" "http://127.0.0.1:8000/cases/CASE-00011/report?format=pdf" -o report.pdf
 ```
 
 ## Code layout
@@ -40,6 +44,8 @@ src/fincrime/
   auth/                mock Entra tokens (RS256, JWKS) and RBAC/ABAC policy
   audit/               append-only hash-chained audit log
   knowledge/           Day 5 hybrid RAG: chunking, embeddings, Qdrant index, BM25, RRF, rerank, ACL, GraphRAG, eval
+  risk/                Day 6 XGBoost risk model: features, training + tuning, SHAP, golden-case eval, model card
+  reports/             Day 6 SAR-style report: builder, Markdown (Jinja2) and PDF (fpdf2) rendering
   api/                 FastAPI app and schemas
   cli.py               `fincrime` command
 tests/                 pytest suite
@@ -62,6 +68,7 @@ data/golden/           golden cases (committed); data/generated/ is git-ignored
 | 10 | [Deployment and observability](docs/10_deployment_observability.md) | Docker, CI/CD, Azure infra, traces, metrics, dashboards |
 | 11 | [Decisions log](docs/11_open_decisions.md) | Day 1 decisions, local tech stack, designed-for vs mocked components |
 | 12 | [Data schema](docs/12_data_schema.md) | Tables, planted laundering patterns, golden dataset format |
+| 13 | [Model card](docs/13_model_card.md) | XGBoost risk model: data, features, metrics, SHAP, fairness, limitations (generated) |
 
 ## High-level architecture
 ```

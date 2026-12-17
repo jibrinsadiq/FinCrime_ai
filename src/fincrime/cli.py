@@ -12,6 +12,9 @@ uv run fincrime dead-letters                                 cases that need man
 uv run fincrime index [--force]                              Day 5: build the knowledge index (Qdrant)
 uv run fincrime search "query" [--user USR-001] [--types policy,regulation] [--mode bm25]
 uv run fincrime eval-retrieval [--k 5]                       Day 5: retrieval metrics + ACL leak check
+uv run fincrime train-risk [--quick] [--no-card]             Day 6: train the XGBoost risk model + model card
+uv run fincrime risk CASE-00001 [--user USR-004]             Day 6: risk score with SHAP explanation
+uv run fincrime report CASE-00001 [--format md,pdf] [--out reports/]   Day 6: SAR-style case report
 """
 
 from __future__ import annotations
@@ -81,6 +84,19 @@ def main(argv: list[str] | None = None) -> int:
     ev.add_argument(
         "--modes", default=None, help="comma-separated subset of bm25,vector,hybrid,hybrid_rerank"
     )
+    tr = sub.add_parser("train-risk", help="train the XGBoost risk model on the active dataset (Day 6)")
+    tr.add_argument("--quick", action="store_true", help="skip the grid search (fixed parameters)")
+    tr.add_argument(
+        "--no-card", action="store_true", help="do not refresh docs/13_model_card.md (full dataset only)"
+    )
+    rk = sub.add_parser("risk", help="score a case and explain it with SHAP (Day 6)")
+    rk.add_argument("case_id")
+    rk.add_argument("--user", default="USR-004")
+    rp = sub.add_parser("report", help="export the SAR-style report of a case (Day 6)")
+    rp.add_argument("case_id")
+    rp.add_argument("--user", default="USR-004")
+    rp.add_argument("--format", default="md,pdf", help="comma-separated: md, pdf, json")
+    rp.add_argument("--out", default=None, help="folder (default: <data dir>/reports)")
     args = ap.parse_args(argv)
 
     if args.cmd == "generate":
@@ -124,6 +140,78 @@ def main(argv: list[str] | None = None) -> int:
         return _knowledge(args)
     elif args.cmd == "dead-letters":
         return _dead_letters()
+    elif args.cmd in ("train-risk", "risk", "report"):
+        return _risk(args)
+    return 0
+
+
+def _risk(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from fincrime.db.session import session_scope
+
+    settings = get_settings()
+    for db in session_scope(settings.db_url()):
+        if args.cmd == "train-risk":
+            from fincrime.risk import pipeline
+
+            size = settings.active_data_dir().name
+            card = pipeline.DOCS_CARD if size == "full" and not args.no_card else None
+            print(f"Training the risk model on the '{size}' dataset{' (quick)' if args.quick else ''} ...")
+            out = pipeline.run(db, size, tune=not args.quick, card_copy=card)
+            te, gc = out["test"], out.get("golden_cases", {}).get("all", {})
+            print(f"Model {out['version']} saved to {out['path']}")
+            print(
+                f"Test months: AUC-PR {te['auc_pr']:.3f}  ROC-AUC {te['roc_auc']:.3f}  "
+                f"recall@1%FPR {te['recall_at_1pct_fpr']:.3f}  recall@5%FPR {te['recall_at_5pct_fpr']:.3f}  "
+                f"({te['positives']} positives / {te['rows']} account-months)"
+            )
+            if gc:
+                print(
+                    f"Golden cases: planted-pattern recall {gc['pattern_recall']:.3f}  "
+                    f"clean cases flagged {gc['clean_flag_rate']:.1%}  "
+                    f"tier agreement {gc['tier_agreement']:.1%}"
+                )
+            print("Top SHAP features: " + ", ".join(r["feature"] for r in out["shap_global"][:6]))
+            print(f"Model card: {out['model_card']}" + (f" (copied to {card})" if card else ""))
+            return 0
+        p = _principal(args.user)
+        if p is None:
+            print(f"unknown user {args.user}")
+            return 2
+        from fincrime.auth.policy import PermissionDenied
+        from fincrime.reports.sar import build_report, load_case
+
+        try:
+            case = load_case(db, p, args.case_id)
+        except PermissionDenied as e:
+            print(f"{args.case_id}: {e} for {args.user}")
+            return 3
+        if args.cmd == "risk":
+            r = case.risk
+            print(f"{case.case_id}  risk {r.tier.upper()} {r.score:.1f}/100  model {r.model_version}")
+            if r.scored_account_id:
+                print(f"highest-risk account-month: {r.scored_account_id} {r.scored_month}")
+            for f in r.top_factors:
+                print(f"  {f}")
+            return 0
+        from fincrime.audit.log import record
+        from fincrime.reports.render import write
+
+        rep = build_report(db, p, case)
+        out_dir = Path(args.out) if args.out else settings.active_data_dir() / "reports"
+        paths = write(rep, out_dir, tuple(args.format.split(",")))
+        record(
+            db,
+            actor_type="user",
+            actor_id=p.user_id,
+            action="export_report",
+            case_id=case.case_id,
+            outcome="success",
+            params={"formats": args.format, "report_id": rep.report_id},
+        )
+        for path in paths:
+            print(path)
     return 0
 
 
