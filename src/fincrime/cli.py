@@ -160,6 +160,7 @@ def _risk(args: argparse.Namespace) -> int:
             print(f"Training the risk model on the '{size}' dataset{' (quick)' if args.quick else ''} ...")
             out = pipeline.run(db, size, tune=not args.quick, card_copy=card)
             te, gc = out["test"], out.get("golden_cases", {}).get("all", {})
+            oos = out.get("golden_cases_oos", {}).get("all", {})
             print(f"Model {out['version']} saved to {out['path']}")
             print(
                 f"Test months: AUC-PR {te['auc_pr']:.3f}  ROC-AUC {te['roc_auc']:.3f}  "
@@ -171,6 +172,19 @@ def _risk(args: argparse.Namespace) -> int:
                     f"Golden cases: planted-pattern recall {gc['pattern_recall']:.3f}  "
                     f"clean cases flagged {gc['clean_flag_rate']:.1%}  "
                     f"tier agreement {gc['tier_agreement']:.1%}"
+                )
+            if oos:
+                print(
+                    f"Golden cases, out-of-sample (the honest view): planted-pattern recall "
+                    f"{oos['pattern_recall']:.3f}  clean cases flagged {oos['clean_flag_rate']:.1%} "
+                    f"({round(oos['clean_flag_rate'] * oos['clean_cases'])} of {oos['clean_cases']})"
+                )
+            if te["positives"] < 30 or (gc and gc["clean_cases"] < 20):
+                print(
+                    f"WARNING: only {te['positives']} test positives and {gc.get('clean_cases', 0)} "
+                    "clean golden cases: too few to judge the model or set stable tier thresholds. "
+                    "Use the small dataset as a smoke test; train and judge on the full dataset "
+                    "(DATA_SIZE=full)."
                 )
             print("Top SHAP features: " + ", ".join(r["feature"] for r in out["shap_global"][:6]))
             print(f"Model card: {out['model_card']}" + (f" (copied to {card})" if card else ""))
