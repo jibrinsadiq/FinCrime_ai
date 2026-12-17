@@ -148,10 +148,20 @@ def main(argv: list[str] | None = None) -> int:
 def _risk(args: argparse.Namespace) -> int:
     from pathlib import Path
 
+    from sqlalchemy import inspect
+
     from fincrime.db.session import session_scope
 
     settings = get_settings()
     for db in session_scope(settings.db_url()):
+        if not inspect(db.get_bind()).has_table("transactions"):
+            size = settings.active_data_dir().name
+            print(
+                f"No data in {settings.active_data_dir()}: the '{size}' dataset has not been generated.\n"
+                f"Run: uv run fincrime generate --size {size}",
+                file=sys.stderr,
+            )
+            return 2
         if args.cmd == "train-risk":
             from fincrime.risk import pipeline
 
