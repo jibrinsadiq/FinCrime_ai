@@ -47,7 +47,7 @@ def test_investigator_happy_path(db, golden, users):
     ctx = ToolContext(db=db, principal=p, case=case, agent="investigator")
     f = run_agent("investigator", ctx, llm, "mock")
     assert f.complete and f.typologies == ["structuring"]
-    assert f.prompt_version == "investigator@1.2"
+    assert f.prompt_version == "investigator@1.3"
     assert {e.ref for e in case.evidence} >= set(txn)
     rows = db.scalars(
         select(AuditLog).where(AuditLog.case_id == g["case_id"], AuditLog.actor_type == "agent")

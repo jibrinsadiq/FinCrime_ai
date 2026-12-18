@@ -267,7 +267,11 @@ def build_report(db: Session, p: Principal, case: InvestigationCase) -> SarRepor
         + [f"path to risk: {' -> '.join(r)}" for g in d.graph for r in g.risk_paths[:3]],
         "kyc_gaps": list(d.kyc_gaps),
     }
-    typologies = sorted({t for f in case.findings.values() for t in f.typologies})
+    comp_f = case.findings.get("compliance_reporting")
+    if comp_f is not None and comp_f.complete:
+        typologies = list(comp_f.typologies)  # the disposition's view: primary typology first (D20)
+    else:
+        typologies = sorted({t for f in case.findings.values() for t in f.typologies})
     provenance = {
         "agents": {
             k: {"model": f.model, "prompt_version": f.prompt_version, "confidence": f.confidence}

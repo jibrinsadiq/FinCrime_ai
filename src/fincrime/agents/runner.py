@@ -26,6 +26,7 @@ from fincrime.agents.schemas import SUBMISSION_SCHEMAS, validate
 from fincrime.audit.log import record
 from fincrime.case.state import AgentFinding, ErrorRecord, EvidenceItem
 from fincrime.config import PROJECT_ROOT, get_settings
+from fincrime.db.models import Transaction
 from fincrime.tools.registry import ALLOWLISTS, TOOLS, ToolContext, call_tool
 
 PROMPT_DIR = PROJECT_ROOT / "prompts"
@@ -69,6 +70,37 @@ def _lc_tools(agent: str) -> list[StructuredTool]:
     ]
     tools.append(_submit_tool(agent))
     return tools
+
+
+MAX_LINKED_COUNTERPARTIES = 15
+
+
+def with_counterparties(db: Any, evidence: list[EvidenceItem]) -> list[EvidenceItem]:
+    """Attach the counterparty of each cited transaction as evidence (Day 7 eval fix, D20).
+
+    The second live eval found counterparty ids were still left out even when the agent cited the
+    transaction itself. The link is a fact in the data, so it is added deterministically and marked as
+    such in the note; the agent's own items are kept unchanged and first."""
+    have = {e.ref for e in evidence}
+    added: list[EvidenceItem] = []
+    for e in evidence:
+        if len(added) >= MAX_LINKED_COUNTERPARTIES:
+            break
+        if not e.ref.startswith("TXN-"):
+            continue
+        t = db.get(Transaction, e.ref)
+        cpt = t.counterparty_id if t is not None else None
+        if cpt and cpt not in have:
+            have.add(cpt)
+            added.append(
+                EvidenceItem(
+                    ref=cpt,
+                    kind="counterparty",
+                    note=f"Counterparty of {e.ref} (linked automatically)",
+                    source_agent=e.source_agent,
+                )
+            )
+    return evidence + added
 
 
 def run_agent(
@@ -280,8 +312,11 @@ def run_agent(
             summary=sub["summary"],
             typologies=sub["typologies"],
             risk_signals=sub["risk_signals"],
-            evidence=[EvidenceItem(**e, source_agent=agent) for e in sub["evidence"]],
+            evidence=with_counterparties(
+                ctx.db, [EvidenceItem(**e, source_agent=agent) for e in sub["evidence"]]
+            ),
             confidence=sub["confidence"],
+            primary_typology=sub.get("primary_typology"),
             recommendation=sub.get("recommendation"),
             narrative=sub.get("narrative"),
             prompt_version=prompt_version,

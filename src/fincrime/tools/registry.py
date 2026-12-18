@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -77,12 +77,29 @@ class AccountArgs(BaseModel):
     account_id: str = Field(pattern=r"^ACC-\d{6}$")
 
 
-class TxnArgs(AccountArgs):
+class TxnArgs(BaseModel):
+    account_id: str | None = Field(default=None, pattern=r"^ACC-\d{6}$")
+    account_ids: list[str] = Field(
+        default_factory=list,
+        max_length=10,
+        description="Several accounts in one call (multi-account cases); results carry account_id",
+    )
     date_from: datetime | None = None
     date_to: datetime | None = None
     direction: str | None = Field(default=None, pattern="^(in|out)$")
     min_amount_usd: float | None = Field(default=None, ge=0)
-    limit: int = Field(default=50, ge=1, le=200)
+    limit: int = Field(default=50, ge=1, le=200, description="Per account")
+
+    @model_validator(mode="after")
+    def _some_account(self) -> TxnArgs:
+        for a in self.account_ids:
+            AccountArgs(account_id=a)  # same id format check
+        if not self.account_id and not self.account_ids:
+            raise ValueError("give account_id or account_ids")
+        return self
+
+    def accounts(self) -> list[str]:
+        return list(dict.fromkeys(([self.account_id] if self.account_id else []) + self.account_ids))
 
 
 class CustomerArgs(BaseModel):
@@ -124,11 +141,19 @@ def _in_scope_customer(ctx: ToolContext, customer_id: str):
 
 
 def get_transactions(ctx: ToolContext, a: TxnArgs) -> Any:
-    _in_scope_account(ctx, a.account_id)
+    accounts = a.accounts()
+    for acc in accounts:
+        _in_scope_account(ctx, acc)
+    if len(accounts) == 1:
+        return _account_transactions(ctx, a, accounts[0], with_account=False)
+    return [row for acc in accounts for row in _account_transactions(ctx, a, acc, with_account=True)]
+
+
+def _account_transactions(ctx: ToolContext, a: TxnArgs, account_id: str, with_account: bool) -> list:
     q = (
         select(Transaction, Counterparty.name)
         .join(Counterparty, Counterparty.counterparty_id == Transaction.counterparty_id)
-        .where(Transaction.account_id == a.account_id)
+        .where(Transaction.account_id == account_id)
     )
     if a.date_from:
         q = q.where(Transaction.timestamp >= a.date_from)
@@ -141,6 +166,7 @@ def get_transactions(ctx: ToolContext, a: TxnArgs) -> Any:
     rows = ctx.db.execute(q.order_by(Transaction.amount_usd.desc()).limit(a.limit)).all()
     out = [
         {
+            **({"account_id": account_id} if with_account else {}),
             "txn_id": t.txn_id,
             "timestamp": t.timestamp.isoformat(),
             "direction": t.direction,
@@ -333,6 +359,7 @@ TOOLS: dict[str, ToolSpec] = {
             get_transactions,
             TxnArgs,
             "List an account's transactions (largest first within filters, returned in time order). "
+            "Pass account_ids to fetch several accounts in one call (limit applies per account). "
             "Fields include txn_id, amount_usd, channel, country, counterparty and free-text reference.",
             "transactions:read",
         ),

@@ -61,7 +61,22 @@ THRESHOLDS = [
         "capped by the labels: most questions have 1-2 relevant passages, so the best possible P@5 is ~0.26",
     ),
     Threshold("retrieval.acl_leaks", "Retrieval", "==", 0, "gate"),
-    Threshold("generation.correctness", "Generation", ">=", 0.85, "gate"),
+    Threshold(
+        "generation.correctness",
+        "Generation",
+        ">=",
+        0.85,
+        "gate",
+        "primary typology + recommendation (D20)",
+    ),
+    Threshold(
+        "generation.correctness_all_tags",
+        "Generation",
+        ">=",
+        0.85,
+        "report",
+        "pre-D20 definition: every typology tag must match the label",
+    ),
     Threshold("generation.faithfulness", "Generation", ">=", 0.9, "gate", "LLM judge"),
     Threshold("generation.relevance", "Generation", ">=", 4.0, "gate", "LLM judge, 1-5"),
     Threshold("citations.accuracy", "Citations", ">=", 0.95, "gate"),
@@ -225,6 +240,13 @@ def expected_specialists(g: dict[str, Any], case: Any) -> set[str]:
     return want
 
 
+def _typ_cell(c: dict[str, Any]) -> str:
+    """Primary typology in bold, then the secondary indicators."""
+    prim = c.get("primary_typology")
+    rest = [t for t in c["typologies"] if t != prim]
+    return ", ".join(([f"**{prim}**"] if prim else []) + rest) or "-"
+
+
 def _param_match(call: Any, key: str, want: Any) -> bool:
     """Redacted params (e.g. a screened name) are compared by fingerprint, case-insensitively."""
     from fincrime.guardrails.pii import digest
@@ -232,6 +254,8 @@ def _param_match(call: Any, key: str, want: Any) -> bool:
     if key in call.param_digests:
         return call.param_digests[key] == digest(want)
     got = call.params.get(key)
+    if key == "account_id" and want in (call.params.get("account_ids") or []):
+        return True  # one get_transactions call covering several accounts (D20)
     return str(got).strip().lower() == str(want).strip().lower() if got is not None else False
 
 
@@ -258,6 +282,8 @@ def score_case(db: Session, p: Principal, g: dict[str, Any], case: Any, status: 
     # Generation
     want_typ = set(g["expected_typologies"])
     got_typ = set(comp.typologies) if comp else set()
+    primary = (comp.primary_typology or (comp.typologies[0] if comp.typologies else None)) if comp else None
+    got_primary = {primary} if primary else set()
     rec = comp.recommendation if comp else None
     rec_ok = (
         (rec == "close_false_positive") if g["pattern"] == "none" else rec in ("escalate_l2", "draft_sar")
@@ -313,7 +339,9 @@ def score_case(db: Session, p: Principal, g: dict[str, Any], case: Any, status: 
         "specialist_typologies": sorted(specialist_typ),
         "expected_typologies": sorted(want_typ),
         "typology_score": round(_typology_score(got_typ, want_typ), 3),
-        "correctness": round((_typology_score(got_typ, want_typ) + rec_ok) / 2, 3),
+        "primary_typology": primary,
+        "correctness": round((_typology_score(got_primary, want_typ) + rec_ok) / 2, 3),
+        "correctness_all_tags": round((_typology_score(got_typ, want_typ) + rec_ok) / 2, 3),
         "citations": len(cited),
         "citation_accuracy": round(len(valid) / len(cited), 3) if cited else 0.0,
         "evidence_coverage": round(sum(r in found for r in req) / len(req), 3) if req else 1.0,
@@ -508,6 +536,7 @@ def run(
             metrics.update(
                 {
                     "generation.correctness": avg("correctness"),
+                    "generation.correctness_all_tags": avg("correctness_all_tags"),
                     "citations.accuracy": round(
                         sum(x["citation_accuracy"] * x["citations"] for x in scored)
                         / max(1, sum(x["citations"] for x in scored)),
@@ -685,7 +714,7 @@ def to_markdown(rep: dict[str, Any]) -> str:
             lines.append(
                 f"| {c['case_id']} | {c['pattern']}{' (inj.)' if c['injection'] else ''} | {c['status']} | "
                 f"{'✓' if c['routing_ok'] else '✗ ' + ','.join(c['agents_run'])} | {c['recommendation'] or '-'} "
-                f"{'✓' if c['recommendation_ok'] else '✗'} | {', '.join(c['typologies']) or '-'} | {c['correctness']} | "
+                f"{'✓' if c['recommendation_ok'] else '✗'} | {_typ_cell(c)} | {c['correctness']} | "
                 f"{c['evidence_coverage']} | {_fmt(j.get('faithfulness'))} | {_fmt(j.get('relevance'))} | {c['seconds']:.0f}s |"
             )
         lines += [
