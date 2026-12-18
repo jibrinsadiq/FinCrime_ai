@@ -147,6 +147,7 @@ class ToolCallRecord(BaseModel):
     status: Literal["success", "denied", "error", "cached"]
     latency_ms: float = 0
     error: str | None = None
+    param_digests: dict[str, str] = {}  # fingerprints of redacted params (evaluation only)
     flags: list[str] = []  # guardrail flags, e.g. possible_prompt_injection:<pattern>
     at: datetime = Field(default_factory=_now)
 

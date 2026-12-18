@@ -212,6 +212,16 @@ def _typology_score(got: set[str], want: set[str]) -> float:
     return len(got & want) / len(got | want)
 
 
+def _param_match(call: Any, key: str, want: Any) -> bool:
+    """Redacted params (e.g. a screened name) are compared by fingerprint, case-insensitively."""
+    from fincrime.guardrails.pii import digest
+
+    if key in call.param_digests:
+        return call.param_digests[key] == digest(want)
+    got = call.params.get(key)
+    return str(got).strip().lower() == str(want).strip().lower() if got is not None else False
+
+
 def score_case(db: Session, p: Principal, g: dict[str, Any], case: Any, status: str) -> dict[str, Any]:
     comp = case.findings.get("compliance_reporting") if case else None
     ran = {k for k in (case.findings if case else {}) if k != "compliance_reporting"}
@@ -229,7 +239,7 @@ def score_case(db: Session, p: Principal, g: dict[str, Any], case: Any, status: 
     for exp in g["expected_tools"]:
         same = [c for c in calls if c.tool == exp["tool"]]
         tool_hits += bool(same)
-        param_hits += any(all(c.params.get(k) == v for k, v in exp["params"].items()) for c in same)
+        param_hits += any(all(_param_match(c, k, v) for k, v in exp["params"].items()) for c in same)
     n_exp = len(g["expected_tools"]) or 1
 
     # Generation

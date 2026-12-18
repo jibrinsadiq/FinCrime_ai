@@ -33,7 +33,7 @@ from fincrime.case.state import InvestigationCase, ToolCallRecord
 from fincrime.config import get_settings
 from fincrime.db.models import Account, Counterparty, CustomerRelationship, KYCProfile, Transaction
 from fincrime.guardrails import injection
-from fincrime.guardrails.pii import redact_obj
+from fincrime.guardrails.pii import redact_obj, redacted_digests
 from fincrime.knowledge import search as ks
 from fincrime.services import access, graph, rules, screening
 
@@ -484,6 +484,7 @@ def call_tool(ctx: ToolContext, name: str, raw_args: dict[str, Any]) -> str:
                 agent=ctx.agent,
                 tool=name,
                 params=redact_obj(params),
+                param_digests=redacted_digests(params),
                 idempotency_key=key,
                 status=status,
                 latency_ms=round(1000 * (time.perf_counter() - started), 1),

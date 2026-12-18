@@ -41,6 +41,11 @@ def test_tool_call_params_are_stored_redacted(db, golden, users):
     ctx = ToolContext(db=db, principal=principal(users["USR-004"]), case=case, agent="kyc_screening")
     call_tool(ctx, "screen_sanctions_pep", {"name": "Ivan Petrov"})
     assert case.tool_calls[-1].params == {"name": "[REDACTED]"}
+    # The eval can still check the right name was screened (fingerprint, case-insensitive).
+    from fincrime.evaluation.harness import _param_match
+
+    assert _param_match(case.tool_calls[-1], "name", "ivan petrov ")
+    assert not _param_match(case.tool_calls[-1], "name", "Someone Else")
 
 
 # ----------------------------------------------------------------------------- injection + tipping-off

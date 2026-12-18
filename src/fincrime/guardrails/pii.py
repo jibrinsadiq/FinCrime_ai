@@ -106,6 +106,18 @@ def redact_obj(obj: Any, names: re.Pattern[str] | None = None) -> Any:
     return obj
 
 
+def digest(value: Any) -> str:
+    """Stable fingerprint of a redacted value (lower-cased, trimmed) so evaluations can still check
+    that the right value was used without storing it."""
+    import hashlib
+
+    return hashlib.sha256(str(value).strip().lower().encode()).hexdigest()[:16]
+
+
+def redacted_digests(params: dict[str, Any]) -> dict[str, str]:
+    return {k: digest(v) for k, v in params.items() if k in PII_KEYS and isinstance(v, str) and v}
+
+
 class RedactingFilter(logging.Filter):
     """Logging filter: redacts the formatted message of every record (pattern layer only)."""
 
@@ -123,4 +135,4 @@ def install_log_redaction(logger_name: str = "fincrime") -> None:
         logger.addFilter(RedactingFilter())
 
 
-__all__ = ["install_log_redaction", "name_pattern", "redact", "redact_obj"]
+__all__ = ["digest", "install_log_redaction", "name_pattern", "redact", "redact_obj", "redacted_digests"]
