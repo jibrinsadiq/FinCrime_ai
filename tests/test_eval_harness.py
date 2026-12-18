@@ -89,3 +89,16 @@ def test_score_case_counts_expected_tools(db, golden, users):
     s = harness.score_case(db, principal(users["USR-004"]), g, res.case, res.status)
     assert s["routing_ok"] and s["tool_accuracy"] == 1.0 and s["param_accuracy"] == 1.0
     assert s["complete"] and s["recommendation_ok"] and s["typology_score"] == 1.0
+
+
+def test_live_eval_stops_early_without_credits(monkeypatch):
+    from fincrime import cli
+
+    def broke(*_a, **_k):
+        def script(_m, _t):
+            raise RuntimeError("Error code: 429 - {'error': {'code': 'insufficient_quota'}}")
+
+        return MockChatModel(script=script)
+
+    monkeypatch.setattr("fincrime.llm.client.get_chat_model", broke)
+    assert "no credits" in cli._llm_preflight()

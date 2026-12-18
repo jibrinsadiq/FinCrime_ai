@@ -339,6 +339,26 @@ def _run(args: argparse.Namespace) -> int:
     return 0 if res.status != "failed" else 3
 
 
+def _llm_preflight() -> str | None:
+    """One tiny call before a long live run, so a missing key or an empty account stops it at once
+    instead of half-way through (2026-12-18: a run hit "no credits remaining" in the reranker)."""
+    from fincrime.llm.client import get_chat_model
+
+    try:
+        get_chat_model(get_settings()).invoke("Reply with OK.")
+    except Exception as e:
+        text = str(e)
+        if "insufficient_quota" in text or "credits" in text.lower() or "quota" in text.lower():
+            return (
+                "the OpenAI account has no credits left (429 insufficient_quota). Add credits at "
+                "https://platform.openai.com/settings/organization/billing and run the eval again."
+            )
+        if "401" in text or "invalid_api_key" in text.lower():
+            return "the OpenAI API key was rejected (401). Check OPENAI_API_KEY in .env."
+        return f"the LLM check call failed: {type(e).__name__}: {text[:200]}"
+    return None
+
+
 def _eval(args: argparse.Namespace) -> int:
     import os
     import shutil
@@ -350,6 +370,10 @@ def _eval(args: argparse.Namespace) -> int:
         get_settings.cache_clear()
         if get_settings().openai_api_key is None:
             print("OPENAI_API_KEY is not set in .env; use --mode mock", file=sys.stderr)
+            return 2
+        problem = _llm_preflight()
+        if problem:
+            print(f"Live eval not started: {problem}", file=sys.stderr)
             return 2
         print(
             "Live eval: every golden case is re-run from scratch (earlier runs of those cases are replaced)."
