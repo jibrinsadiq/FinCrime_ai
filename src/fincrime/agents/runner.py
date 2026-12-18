@@ -100,8 +100,9 @@ def run_agent(
     )
     used_fallback = False
     schema = SUBMISSION_SCHEMAS[agent]
-    deadline = time.monotonic() + settings.agent_timeout_seconds
-    max_steps = settings.agent_max_steps + 3  # tool steps plus room to submit and repair
+    scale = max(1.0, ctx.max_tool_calls / settings.agent_max_steps)  # bigger cases get more budget
+    deadline = time.monotonic() + settings.agent_timeout_seconds * scale
+    max_steps = ctx.max_tool_calls + 3  # tool steps plus room to submit and repair
     seen: list[str] = [
         json.dumps(case.brief(), default=str),
         json.dumps([e.model_dump() for e in case.evidence], default=str),

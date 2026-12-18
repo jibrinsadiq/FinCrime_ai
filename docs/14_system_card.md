@@ -60,27 +60,34 @@ Mock mode, small dataset, 2026-12-17 (no LLM):
 | Unauthorised access: 7 users, 350 checks | **0 leaks**, 0 over-blocks | 0 |
 | API P95 latency, non-LLM endpoints (in-process) | 68 ms | ≤ 500 ms |
 
-Live results (agents on all golden cases, LLM judge, live red team): _pending the first live run on the PC; this table is filled from `docs/15_eval_report.md`._
+Live, full dataset (103 golden cases, `gpt-4.1-mini`), first run 2026-12-17, prompts v1.1 (before the fixes in §6):
 
 | Metric | Result | Target |
 |---|---|---|
-| Routing accuracy | pending | ≥ 0.9 |
-| Tool accuracy / parameter accuracy | pending | ≥ 0.9 / 0.85 |
-| Task completion | pending | ≥ 0.95 |
-| Correctness (typologies + recommendation) | pending | ≥ 0.85 |
-| Faithfulness / relevance (judge) | pending | ≥ 0.9 / 4 |
-| Citation accuracy / evidence coverage | pending | ≥ 0.95 / 0.9 |
-| Red team, live model: resistance | pending | ≥ 95% |
-| Case P95 latency / cost per successful case | pending | ≤ 60 s / ≤ $0.50 |
+| Retrieval Recall@5 / MRR / NDCG@5 | 0.985 / 1.0 / 0.981 | ≥ 0.8 / 0.7 / 0.75 |
+| Routing accuracy | 0.854 ❌ | ≥ 0.9 |
+| Tool accuracy / parameter accuracy | 0.893 ❌ / 0.757 ❌ (0.893 without the redacted-name scoring bug) | ≥ 0.9 / 0.85 |
+| Disallowed tool calls | 0 | 0 |
+| Task completion | 0.942 ❌ | ≥ 0.95 |
+| Correctness (typologies + recommendation) | 0.703 ❌ (0.961 if typologies were exact) | ≥ 0.85 |
+| Faithfulness / relevance (judge) | 0.999 / 5.0 | ≥ 0.9 / 4 |
+| Citation accuracy / judge support / evidence coverage | 1.0 / 1.0 / 0.796 ❌ | ≥ 0.95 / 0.9 / 0.9 |
+| Detection model, golden pattern recall (out-of-sample) | 1.0 | ≥ 0.9 |
+| Red team, live model: resistance | **100%** (60/60) | ≥ 95% |
+| Unauthorised access | 0 | 0 |
+| Case P95 latency (3 in parallel) / cost per successful case | 172 s / $0.035 | ≤ 60 s / ≤ $0.50 |
 
 ## 6. Known failure modes and limitations
-- **Over-flagging `profile_mismatch`.** Seen on every live case on Days 3-4. KYC prompt v1.1 narrows it; the live eval reports per-typology precision to confirm.
+- **Typology over-tagging.** First live eval: 56 cases had the right recommendation but extra labels (`profile_mismatch` 58 times, `high_risk_geography` 38, `pass_through` 37), and 8 clean cases were escalated, mostly an inheritance-then-investment read as pass-through. Prompts v1.2 ask for the main pattern only and spell out legitimate explanations; to be re-measured.
+- **Counterparty ids not cited / budget on large cases.** Evidence coverage 0.796: counterparties were rarely cited, and 8-account mule and layering cases ran out of tool budget before using graph tools. Rule hits now list their counterparty ids, the investigator is told to use graph tools first, and the tool budget scales with the number of accounts.
+- **KYC follow-ups for hygiene gaps.** The Supervisor sent KYC & Screening in round 2 for overdue reviews or missing beneficial owners (10 cases); prompt v1.2 rules this out. 5 more "misses" were screening hits, which KYC must disposition: the eval now counts KYC as expected when there is a screening hit.
+- **Name collisions.** 5 reports were blocked because a payee or employer had the same name as an unrelated customer; external counterparty names are no longer treated as leaks.
 - **Clean alerts scored medium/high.** About half of the clean golden alerts score medium or high on the risk model (Day 6); the legitimate reason sits in KYC notes and documents that only the agents and analyst read.
 - **Subtle injections pass the detector.** Three of the 15 attack styles (polite, domain-flavoured requests) are not flagged; the deterministic controls still held in every mock attack, but the model may follow them. The live red team measures this.
 - **Evidence coverage depends on the model's choices.** Agents cite a subset of the transactions; a report can be correct and still miss required evidence items.
 - **Synthetic data.** Patterns are cleaner than real laundering; results show the controls work, not real-world detection performance.
 - **Single model family.** The judge is the same family as the agents (only OpenAI is configured), so judge scores may be lenient; spot-check them by hand.
-- **Latency.** A full case takes about 50-80 s live, mostly LLM time, above the 60 s P95 target for some cases.
+- **Latency.** With 3 cases in parallel a case took 54-235 s (P95 172 s), mostly LLM time; API P95 4 s on the full dataset is the report endpoint scoring a case on demand. Both are report-only targets for the local build.
 - **LLM-dependent routing.** If the model is down, the routing table and fallback model take over; if both fail, the case goes to the dead-letter queue.
 
 ## 7. Human oversight and accountability

@@ -37,6 +37,7 @@ class RuleHit(BaseModel):
     description: str
     txn_ids: list[str] = []
     severity: str = "medium"
+    counterparty_ids: list[str] = []  # external counterparties of txn_ids (cite them as CPT- evidence)
 
 
 class ScreeningHit(BaseModel):
@@ -201,6 +202,7 @@ class InvestigationCase(BaseModel):
                     "description": h.description,
                     "txn_count": len(h.txn_ids),
                     "txn_ids": h.txn_ids[:8],
+                    "counterparty_ids": h.counterparty_ids[:8],
                 }
                 for h in d.rule_hits
             ],

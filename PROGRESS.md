@@ -334,9 +334,10 @@ Decision API with idempotency key and per-recommendation role checks · four-eye
 - [x] System card `docs/14_system_card.md`: components, autonomy levels, guardrails, eval summary, failure modes, oversight
 - [x] 116 tests passing (27 new, mock LLM); ruff clean
 
+- [x] First live eval on the full dataset (103 cases, 2026-12-17): live red team 60/60, 0 leaks, faithfulness 0.999, relevance 5, citation accuracy 1.0, cost $0.035 per case; 6 gates failed (correctness 0.703, evidence coverage 0.796, routing 0.854, tool 0.893, params 0.757, completion 0.942). Diagnosis (Jibrin's local run over the case states) and fixes on 2026-12-18: eval scored redacted screening names as wrong (fixed: fingerprints); prompts v1.2 (main typology only, legitimate explanations, cite counterparties, graph tools first, no KYC follow-up for hygiene gaps); rule hits list counterparty ids; tool budget scales with accounts; name-collision false positives removed from the leak check; KYC counted as expected when a screening hit exists
+
 ### Remaining
-- [ ] → On the PC: `git pull; uv sync; $env:DATA_SIZE="full"; uv run fincrime generate --size full; uv run fincrime eval --mode live --publish` (about 15-20 min, roughly $1-2), then paste the summary so the system card's live table can be filled
-- [ ] → Check whether KYC prompt v1.1 brought `profile_mismatch` precision up (live per-typology table)
+- [ ] → On the PC after the fix PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
 
 ### Blockers / Notes
 - Precision@5 cannot reach the 0.7 target in docs/07: most eval questions have one or two relevant passages, so the best possible P@5 is about 0.26. It is now reported, not gated; Recall, MRR and NDCG stay gated.

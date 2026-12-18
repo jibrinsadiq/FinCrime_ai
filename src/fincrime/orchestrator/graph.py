@@ -296,6 +296,13 @@ def after_supervisor(state: CaseGraphState) -> list[str] | str:
     return list(state.get("pending") or []) or "compliance_reporting"
 
 
+def tool_budget(case: InvestigationCase) -> int:
+    """Tool calls per specialist run: the base budget plus 2 per extra account, capped at twice the base.
+    The Day 7 live eval ran out of budget on 8-account mule and layering cases."""
+    base = get_settings().agent_max_steps
+    return min(2 * base, base + 2 * max(0, len(case.account_ids) - 1))
+
+
 def _run_specialist(
     agent: str, state: CaseGraphState, ctx: OrchestratorContext, instructions: str | None
 ) -> dict:
@@ -306,7 +313,14 @@ def _run_specialist(
     cache = {k: v for k, v in (state.get("tool_cache") or {}).items()}
     fallback = ctx.fallback_for(agent) if ctx.fallback_for else None
     with _session(ctx) as db:
-        tctx = ToolContext(db=db, principal=ctx.principal, case=case, agent=agent, cache=cache)
+        tctx = ToolContext(
+            db=db,
+            principal=ctx.principal,
+            case=case,
+            agent=agent,
+            cache=cache,
+            max_tool_calls=tool_budget(case),
+        )
         finding = run_agent(
             agent,
             tctx,
