@@ -340,6 +340,8 @@ Decision API with idempotency key and per-recommendation role checks · four-eye
 
 - [x] Third live eval (2026-12-18, prompts v1.3): all gates pass except evidence coverage 0.866 (correctness 0.869, tools 0.981/0.971, $0.031 per case). Every missing id had been returned by a tool; the agents cited a sample. Fixes (D21, prompts v1.4): evidence cap 40, per-typology citing rules, other leg of internal transfers linked automatically
 
+- [x] Cheaper live checks: `fincrime eval --mode live --failed --quick` re-runs only the cases that missed a target last time, agents only, and prints the projected full-run metrics; `--patterns` / `--case-ids` pick cases by hand (docs/07)
+
 ### Remaining
 - [ ] → On the PC after the D21 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
 
