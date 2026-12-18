@@ -338,8 +338,10 @@ Decision API with idempotency key and per-recommendation role checks · four-eye
 
 - [x] Second live eval (2026-12-18, prompts v1.2): 4 of the 6 failed gates now pass (routing 1.0, tool 0.961, params 0.951, completion 0.961), case P95 89 s (was 172), $0.038 per case. Still failing: correctness 0.776 and evidence coverage 0.826. Fixes (D20, prompts v1.3): primary typology on the compliance output and in the scoring; multi-account `get_transactions`; counterparties of cited transactions linked automatically; layering vs round-tripping, evidence selection and solicitor/inheritance guidance in the prompts
 
+- [x] Third live eval (2026-12-18, prompts v1.3): all gates pass except evidence coverage 0.866 (correctness 0.869, tools 0.981/0.971, $0.031 per case). Every missing id had been returned by a tool; the agents cited a sample. Fixes (D21, prompts v1.4): evidence cap 40, per-typology citing rules, other leg of internal transfers linked automatically
+
 ### Remaining
-- [ ] → On the PC after the D20 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
+- [ ] → On the PC after the D21 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
 
 ### Blockers / Notes
 - Precision@5 cannot reach the 0.7 target in docs/07: most eval questions have one or two relevant passages, so the best possible P@5 is about 0.26. It is now reported, not gated; Recall, MRR and NDCG stay gated.

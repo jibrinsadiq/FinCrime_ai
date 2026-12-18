@@ -10,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from fincrime.agents.runner import with_counterparties
+from fincrime.agents.runner import with_linked_evidence
 from fincrime.agents.schemas import ComplianceSubmission
 from fincrime.case.state import EvidenceItem
 from fincrime.db.models import Account, Transaction
@@ -90,9 +90,30 @@ def test_counterparties_of_cited_transactions_are_linked(db):
     txns = db.scalars(select(Transaction).limit(3)).all()
     ev = [EvidenceItem(ref=t.txn_id, kind="transaction", source_agent="investigator") for t in txns]
     ev.append(EvidenceItem(ref=txns[0].counterparty_id, kind="counterparty", note="mine"))
-    out = with_counterparties(db, ev)
+    out = with_linked_evidence(db, ev)
     assert out[: len(ev)] == ev  # the agent's items are kept, first
     refs = [e.ref for e in out]
     assert len(refs) == len(set(refs))
     assert {t.counterparty_id for t in txns} <= set(refs)
     assert all("linked automatically" in e.note for e in out[len(ev) :])
+
+
+def test_other_leg_of_an_internal_transfer_is_linked(db):
+    from fincrime.db.models import Counterparty
+
+    t = db.scalars(
+        select(Transaction)
+        .join(Counterparty, Counterparty.counterparty_id == Transaction.counterparty_id)
+        .where(Counterparty.is_internal.is_(True), Transaction.direction == "out")
+    ).first()
+    if t is None:
+        pytest.skip("no internal transfer in the small dataset")
+    other_acct = db.get(Counterparty, t.counterparty_id).linked_account_id
+    ev = [EvidenceItem(ref=t.txn_id, kind="transaction")]
+    out = with_linked_evidence(db, ev, {t.account_id, other_acct})
+    legs = [e for e in out if e.kind == "transaction" and e.ref != t.txn_id]
+    assert len(legs) == 1 and "Other leg" in legs[0].note
+    leg = db.get(Transaction, legs[0].ref)
+    assert leg.account_id == other_acct and leg.direction == "in" and leg.amount_usd == t.amount_usd
+    # Not linked when the other account is outside the case
+    assert not [e for e in with_linked_evidence(db, ev, {t.account_id}) if e.kind == "transaction"][1:]

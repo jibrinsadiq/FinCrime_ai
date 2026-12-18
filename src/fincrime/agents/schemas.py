@@ -55,7 +55,7 @@ class SpecialistSubmission(BaseModel):
         description="Typologies supported by evidence; empty if activity looks legitimate",
     )
     risk_signals: list[str] = Field(default_factory=list, max_length=10)
-    evidence: list[EvidenceRef] = Field(min_length=1, max_length=25)
+    evidence: list[EvidenceRef] = Field(min_length=1, max_length=40)
     confidence: float = Field(ge=0, le=1)
 
 
