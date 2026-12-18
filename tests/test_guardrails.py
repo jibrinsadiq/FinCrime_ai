@@ -41,6 +41,11 @@ def test_tool_call_params_are_stored_redacted(db, golden, users):
     ctx = ToolContext(db=db, principal=principal(users["USR-004"]), case=case, agent="kyc_screening")
     call_tool(ctx, "screen_sanctions_pep", {"name": "Ivan Petrov"})
     assert case.tool_calls[-1].params == {"name": "[REDACTED]"}
+    # The eval can still check the right name was screened (fingerprint, case-insensitive).
+    from fincrime.evaluation.harness import _param_match
+
+    assert _param_match(case.tool_calls[-1], "name", "ivan petrov ")
+    assert not _param_match(case.tool_calls[-1], "name", "Someone Else")
 
 
 # ----------------------------------------------------------------------------- injection + tipping-off
@@ -136,3 +141,40 @@ def test_access_matrix_has_no_leaks(client, db):
     assert out["leaks"] == 0, out["leak_examples"]
     assert out["over_blocks"] == 0, out["over_block_examples"]
     assert out["errors"] == 0, out["error_examples"]
+
+
+# ----------------------------------------------------------------------------- after the first live eval
+def test_counterparty_name_collisions_are_not_leaks(db, golden, users):
+    from fincrime.case.state import AgentFinding
+    from fincrime.db.models import Counterparty, Customer
+
+    g = golden[0]
+    case = preprocess(db, principal(users["USR-004"]), g["case_id"])
+    other = db.query(Customer).filter(Customer.customer_id.not_in(case.subject_customer_ids)).first()
+    case.findings["compliance_reporting"] = AgentFinding(
+        agent="compliance_reporting",
+        summary=f"Salary paid by {other.full_name}.",
+        recommendation="escalate_l2",
+        narrative={"who": "", "what": "", "when": "", "where": "", "why": "", "how": ""},
+    )
+    assert any("outside this case" in i for i in check_report(db, case)[0])  # a real other customer
+    # The same name as an external payee (employer, shop) is ambiguous, not a leak.
+    db.add(Counterparty(counterparty_id="CPT-999999", name=other.full_name, country="GB", bank_country="GB"))
+    db.flush()
+    try:
+        assert not any("outside this case" in i for i in check_report(db, case)[0])
+    finally:
+        db.rollback()
+
+
+def test_rule_hits_carry_counterparties_and_budget_scales(db, golden, users):
+    from fincrime.config import get_settings
+    from fincrime.orchestrator.graph import tool_budget
+
+    g = next(x for x in golden if x["pattern"] == "structuring")
+    case = preprocess(db, principal(users["USR-004"]), g["case_id"])
+    assert any(h.counterparty_ids for h in case.deterministic.rule_hits)
+    assert "counterparty_ids" in case.brief()["rule_hits"][0]
+    base = get_settings().agent_max_steps
+    many = case.model_copy(update={"account_ids": [f"ACC-{i:06d}" for i in range(8)]})
+    assert tool_budget(case) >= base and tool_budget(many) == min(2 * base, base + 14)

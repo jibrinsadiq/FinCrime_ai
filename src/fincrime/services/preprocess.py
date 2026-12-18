@@ -46,6 +46,16 @@ def preprocess(db: Session, p: Principal, case_id: str) -> InvestigationCase:
     accounts = list(db.scalars(select(Account.account_id).where(Account.customer_id.in_(subjects))))
 
     hits = [h for a in accounts for h in rules.run_rules(db, a)]
+    for h in hits:  # counterparties behind each hit, so agents can cite them (Day 7 eval: CPT coverage)
+        h.counterparty_ids = sorted(
+            set(
+                db.scalars(
+                    select(Transaction.counterparty_id)
+                    .join(Counterparty, Counterparty.counterparty_id == Transaction.counterparty_id)
+                    .where(Transaction.txn_id.in_(h.txn_ids), Counterparty.is_internal.is_(False))
+                )
+            )
+        )
     cpt_ids = set(db.scalars(select(Transaction.counterparty_id).where(Transaction.account_id.in_(accounts))))
     names = [(c, access.customer(db, p, c).full_name) for c in subjects]
     names += [

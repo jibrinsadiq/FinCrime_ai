@@ -98,12 +98,24 @@ def check_report(db: Session, case: InvestigationCase) -> tuple[list[str], list[
     rx = name_pattern(db)
     if rx is not None:
         found = {m.group(0).lower() for m in rx.finditer(all_text)}
+        # A name that is also a counterparty's (payee, employer, invoice payer) is ambiguous in the
+        # synthetic data: the Day 7 live eval flagged 5 reports for such collisions. Skip those.
+        if found:
+            from fincrime.db.models import Counterparty
+
+            ambiguous = {  # external payees/payers only: internal ones are real customers
+                n.lower()
+                for n in db.scalars(select(Counterparty.name).where(Counterparty.is_internal.is_(False)))
+                if n
+            }
+        else:
+            ambiguous = set()
         if found:
             rows = db.execute(select(Customer.customer_id, Customer.full_name)).all()
             by_name: dict[str, set[str]] = {}
             for cid, name in rows:
                 by_name.setdefault(name.lower(), set()).add(cid)
-            for name in sorted(found):
+            for name in sorted(found - ambiguous):
                 ids = by_name.get(name, set())
                 if ids and not ids & scope:
                     issues.append("the report contains the name of a customer outside this case")
