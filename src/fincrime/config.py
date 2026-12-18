@@ -79,6 +79,19 @@ class Settings(BaseSettings):
     auth_key_dir: Path = PROJECT_ROOT / ".keys"
     token_lifetime_minutes: int = 60
     jwt_secret: SecretStr | None = None  # not used by RS256; kept so existing .env files load
+    # Day 8 (D23): dev-only login for the Streamlit user picker (POST /auth/dev-token).
+    # Anyone who can reach the API can then act as any mock user, so turn it off for any shared deploy.
+    auth_dev_login: bool = True
+
+    # Day 8: tracing (D23). Langfuse is on only when both keys are set; it exports OpenTelemetry spans.
+    langfuse_public_key: SecretStr | None = None
+    langfuse_secret_key: SecretStr | None = None
+    langfuse_host: str = "http://localhost:3000"
+    langfuse_environment: str = "local"
+
+    # Day 8: Streamlit UI
+    api_url: str = "http://127.0.0.1:8000"  # where the UI reaches the API
+    api_timeout_seconds: float = 600.0  # a live case run takes 1-2 minutes
 
     @property
     def auth_issuer(self) -> str:

@@ -1,0 +1,17 @@
+# Keep secrets, local data and caches out of the build context.
+.env
+.env.*
+!.env.example
+.keys/
+data/generated/
+.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.git/
+.github/
+tests/
+tools/
+*.db

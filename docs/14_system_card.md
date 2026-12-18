@@ -19,6 +19,8 @@ Out of scope: real customer data (everything is synthetic), customer-facing comm
 | Risk model | XGBoost on account-months with TreeSHAP explanations | `docs/13_model_card.md` |
 | Deterministic services | Rules R1-R6 and X1-X3, RapidFuzz screening, NetworkX graph analytics | Day 2-3 |
 | Orchestration | LangGraph state graph with SQLite checkpoints, two human approval pauses | Day 4 + Day 7 |
+| Analyst UI | Streamlit workbench that only calls the API with the signed-in user's token (queue, case detail, decisions, rating, audit, metrics) | Day 8, D23 |
+| Tracing | Langfuse (OpenTelemetry) trace per case run, PII-redacted before export; off without keys | Day 8, `observability.py` |
 
 Every case records the prompt versions, model names and code version that produced it.
 
@@ -103,9 +105,10 @@ Final check for Day 7 (quick re-run of the 40 cases above, 2026-12-18 18:46): no
 - SAR drafts need two different people; the same person approving twice is refused and audited.
 - A reviewer can send a case back once with a question (`more_info`); the specialists answer it and the report is rewritten.
 - Outputs are internal only; the report carries a tipping-off banner and the validator blocks customer-facing wording.
+- Analysts rate each case's AI output (1-5) in the UI; ratings and the override rate (human rejections of agent recommendations) are on the Metrics page.
 
 ## 8. Data and privacy
 Synthetic data only. Users without PII access see masked names (API, tools, reports and the validator check). Logs and stored tool parameters are redacted; the audit log keeps parameter hashes, not values.
 
 ## 9. Change management
-Prompts, models, index and code versions are recorded per case. Any change to a prompt, model or the index should re-run `uv run fincrime eval --mode live` and be reviewed in a pull request before release (docs/08 §8.3-8.4). The eval exits with code 1 when a gated metric fails, so CI (Day 8) can block the merge.
+Prompts, models, index and code versions are recorded per case. Any change to a prompt, model or the index should re-run `uv run fincrime eval --mode live` and be reviewed in a pull request before release (docs/08 §8.3-8.4). The eval exits with code 1 when a gated metric fails, so CI can block the merge. Day 8 CI runs the mock eval gate on every pull request and nightly; the live eval stays a manual step because it costs money.
