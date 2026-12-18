@@ -209,3 +209,15 @@ class DeadLetter(Base):
     status: Mapped[str] = mapped_column(String, default="open")  # open | resolved
     created_by: Mapped[str | None] = mapped_column(String, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class Feedback(Base):
+    """Day 8: analyst satisfaction rating of a case's AI output (business KPI in docs/01)."""
+
+    __tablename__ = "feedback"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    case_id: Mapped[str] = mapped_column(String, index=True)
+    user_id: Mapped[str] = mapped_column(String)
+    rating: Mapped[int] = mapped_column(Integer)  # 1-5
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime)

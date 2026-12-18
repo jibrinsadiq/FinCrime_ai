@@ -1,6 +1,6 @@
 [project]
 name = "fincrime-ai"
-version = "0.7.0"
+version = "0.8.0"
 description = "Enterprise multi-agent financial crime investigation platform (synthetic data)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -27,17 +27,30 @@ dependencies = [
     "jinja2>=3.1",
     "fpdf2>=2.8",
     "httpx>=0.27",  # Day 7: the eval harness calls the API in-process (FastAPI TestClient)
+    "langfuse>=5.3",  # Day 8: tracing (OpenTelemetry-based), off unless LANGFUSE_* keys are set
 ]
 
 [project.scripts]
 fincrime = "fincrime.cli:main"
 
 [dependency-groups]
+ui = [  # Day 8: Streamlit analyst UI. The UI image installs only this group (it talks to the API over HTTP).
+    "streamlit>=1.50",
+    "plotly>=6.0",
+    "httpx>=0.27",
+    "pydantic-settings>=2.3",
+    "networkx>=3.6.1",
+    "pandas>=2.2",
+]
 dev = [
     "pytest>=8.2",
     "httpx>=0.27",
     "ruff>=0.5",
+    "mypy>=1.13",
 ]
+
+[tool.uv]
+default-groups = ["dev", "ui"]  # `uv sync` installs everything locally; Docker picks groups per image
 
 [build-system]
 requires = ["hatchling"]
@@ -50,6 +63,13 @@ packages = ["src/fincrime"]
 testpaths = ["tests"]
 addopts = "-q -m 'not live' -p no:cacheprovider"
 markers = ["live: calls the real LLM with your API key (run with: uv run pytest -m live)"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+# CI ratchet (tools/mypy_ratchet.py): the error count may only go down. Baseline in tools/mypy_baseline.txt.
 
 [tool.ruff]
 line-length = 110

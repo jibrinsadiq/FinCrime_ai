@@ -59,6 +59,12 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("serve", help="run the API")
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8000)
+    ui = sub.add_parser("ui", help="run the Streamlit analyst UI (Day 8; start the API first)")
+    ui.add_argument("--host", default="127.0.0.1")
+    ui.add_argument("--port", type=int, default=8501)
+    sub.add_parser(
+        "seed", help="first start (Day 8, Docker): generate data, train the risk model and index, if missing"
+    )
     sub.add_parser("verify-audit", help="verify the audit log hash chain")
     inv = sub.add_parser("investigate", help="run the specialist agents on a case")
     inv.add_argument("case_id")
@@ -150,6 +156,14 @@ def main(argv: list[str] | None = None) -> int:
         import uvicorn
 
         uvicorn.run("fincrime.api.main:app", host=args.host, port=args.port)
+    elif args.cmd == "ui":
+        import subprocess
+        from pathlib import Path
+
+        app = Path(__file__).with_name("ui") / "app.py"
+        cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.address", args.host]
+        cmd += ["--server.port", str(args.port), "--browser.gatherUsageStats", "false"]
+        return subprocess.call(cmd)
     elif args.cmd == "verify-audit":
         from fincrime.audit.log import verify_chain
         from fincrime.db.session import session_scope
@@ -162,6 +176,8 @@ def main(argv: list[str] | None = None) -> int:
         return _investigate(args)
     elif args.cmd in ("run", "decide"):
         return _run(args)
+    elif args.cmd == "seed":
+        return _seed()
     elif args.cmd in ("index", "search", "eval-retrieval"):
         return _knowledge(args)
     elif args.cmd == "eval":
@@ -170,6 +186,36 @@ def main(argv: list[str] | None = None) -> int:
         return _dead_letters()
     elif args.cmd in ("train-risk", "risk", "report"):
         return _risk(args)
+    return 0
+
+
+def _seed() -> int:
+    """Idempotent first-start job for docker compose: each step runs only if its output is missing,
+    so restarting the stack keeps cases, decisions and the audit log."""
+    from sqlalchemy import inspect
+
+    from fincrime.db.session import _factory, session_scope
+
+    s = get_settings()
+    size = s.data_size
+    has_data = False
+    for db in session_scope(s.db_url()):
+        has_data = inspect(db.get_bind()).has_table("transactions")
+    if not has_data:
+        print(f"Seed: generating the {size} dataset ...", flush=True)
+        _factory(s.db_url()).kw["bind"].dispose()  # generate replaces the database file
+        _factory.cache_clear()
+        if main(["generate", "--size", size]) != 0:
+            return 1
+    models = s.active_data_dir() / "models"
+    if not (models.exists() and any(models.glob("*/meta.json"))):
+        print("Seed: training the risk model ...", flush=True)
+        if main(["train-risk"]) != 0:
+            return 1
+    print("Seed: building or refreshing the knowledge index ...", flush=True)
+    if main(["index"]) != 0:
+        return 1
+    print("Seed: done.", flush=True)
     return 0
 
 

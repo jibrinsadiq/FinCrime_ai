@@ -1,10 +1,27 @@
-# Local services. Day 5 adds Qdrant; Day 8 adds the API, UI and Langfuse.
-#   docker compose up -d qdrant
-#   then set QDRANT_URL=http://localhost:6333 in .env and run: uv run fincrime index
-# Without QDRANT_URL the app uses embedded Qdrant on disk, so Docker is optional for development.
+# FinCrime AI local stack (Day 8, decision D23).
+#
+#   docker compose up -d --build            api + ui + qdrant (+ a one-off seed job on first start)
+#   open http://localhost:8501              Streamlit UI (pick a mock user)   API docs: http://localhost:8000/docs
+#   docker compose --profile observability up -d --build     also starts self-hosted Langfuse on :3000
+#
+# Settings and keys come from your .env (OPENAI_API_KEY, APP_MODE, DATA_SIZE ...); nothing is baked into
+# the images. Paths inside the containers are fixed below, so local paths in .env do not leak in.
+# Generated data, the risk model, checkpoints, the audit log and the signing keys live in the
+# fincrime_data volume; `docker compose down -v` wipes them.
+# Behind a TLS-inspecting proxy, build with: docker compose build --secret ... (see Dockerfile header).
+
+x-fincrime-env: &fincrime-env
+  APP_MODE: ${APP_MODE:-mock}
+  DATA_SIZE: ${DATA_SIZE:-small}
+  DATABASE_URL: ""                          # use the volume path below, not a local path from .env
+  AUTH_KEY_DIR: /app/data/generated/.keys
+  QDRANT_URL: http://qdrant:6333
+  LANGFUSE_HOST: http://langfuse-web:3000   # used only when LANGFUSE_PUBLIC_KEY/SECRET_KEY are set
+  AUTH_DEV_LOGIN: ${AUTH_DEV_LOGIN:-true}   # mock Entra user picker; set false for any shared deploy
+
 services:
   qdrant:
-    image: qdrant/qdrant:${QDRANT_VERSION:-latest}  # pin a version (e.g. QDRANT_VERSION=v1.x.y) once tested
+    image: qdrant/qdrant:${QDRANT_VERSION:-v1.20.4}  # matches qdrant-client 1.20
     ports:
       - "127.0.0.1:6333:6333"  # REST, bound to localhost only
       - "127.0.0.1:6334:6334"  # gRPC
@@ -12,5 +29,173 @@ services:
       - qdrant_data:/qdrant/storage
     restart: unless-stopped
 
+  seed:  # one-off: generate data, train the risk model, build the index (each only if missing)
+    build: { context: ., target: api }
+    image: fincrime-api:local
+    command: ["fincrime", "seed"]
+    env_file: [{ path: .env, required: false }]
+    environment: *fincrime-env
+    volumes:
+      - fincrime_data:/app/data/generated
+    depends_on:
+      qdrant: { condition: service_started }
+    restart: "no"
+
+  api:
+    build: { context: ., target: api }
+    image: fincrime-api:local
+    env_file: [{ path: .env, required: false }]
+    environment: *fincrime-env
+    volumes:
+      - fincrime_data:/app/data/generated
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      seed: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  ui:
+    build: { context: ., target: ui }
+    image: fincrime-ui:local
+    environment:
+      API_URL: http://api:8000
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+
+  # ------------------------------------------------------------------ optional: self-hosted Langfuse
+  # Trimmed from Langfuse's official docker-compose (v3+ architecture: web, worker, Postgres,
+  # ClickHouse, Redis, MinIO). Local defaults only; change every *_PASSWORD/SECRET for anything shared.
+  # First start creates org, project, API keys and a login from the LANGFUSE_INIT_* values below.
+  langfuse-worker:
+    profiles: [observability]
+    image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4}
+    restart: unless-stopped
+    depends_on: &langfuse-deps
+      postgres: { condition: service_healthy }
+      minio: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+    environment: &langfuse-env
+      NEXTAUTH_URL: http://localhost:3000
+      DATABASE_URL: postgresql://postgres:${LANGFUSE_PG_PASSWORD:-postgres}@postgres:5432/postgres
+      SALT: ${LANGFUSE_SALT:-fincrime-local-salt}
+      ENCRYPTION_KEY: ${LANGFUSE_ENCRYPTION_KEY:-0000000000000000000000000000000000000000000000000000000000000000}
+      TELEMETRY_ENABLED: "false"
+      CLICKHOUSE_MIGRATION_URL: clickhouse://clickhouse:9000
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse}
+      CLICKHOUSE_CLUSTER_ENABLED: "false"
+      LANGFUSE_S3_EVENT_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_EVENT_UPLOAD_REGION: auto
+      LANGFUSE_S3_EVENT_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_EVENT_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-miniosecret}
+      LANGFUSE_S3_EVENT_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_EVENT_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_EVENT_UPLOAD_PREFIX: events/
+      LANGFUSE_S3_MEDIA_UPLOAD_BUCKET: langfuse
+      LANGFUSE_S3_MEDIA_UPLOAD_REGION: auto
+      LANGFUSE_S3_MEDIA_UPLOAD_ACCESS_KEY_ID: minio
+      LANGFUSE_S3_MEDIA_UPLOAD_SECRET_ACCESS_KEY: ${LANGFUSE_MINIO_PASSWORD:-miniosecret}
+      LANGFUSE_S3_MEDIA_UPLOAD_ENDPOINT: http://minio:9000
+      LANGFUSE_S3_MEDIA_UPLOAD_FORCE_PATH_STYLE: "true"
+      LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_AUTH: ${LANGFUSE_REDIS_PASSWORD:-myredissecret}
+
+  langfuse-web:
+    profiles: [observability]
+    image: docker.langfuse.com/langfuse/langfuse:${LANGFUSE_IMAGE_TAG:-4}
+    restart: unless-stopped
+    depends_on: *langfuse-deps
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      <<: *langfuse-env
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:-fincrime-local-nextauth}
+      LANGFUSE_INIT_ORG_ID: fincrime
+      LANGFUSE_INIT_ORG_NAME: FinCrime AI
+      LANGFUSE_INIT_PROJECT_ID: fincrime-local
+      LANGFUSE_INIT_PROJECT_NAME: fincrime-local
+      LANGFUSE_INIT_PROJECT_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-pk-lf-fincrime-local}
+      LANGFUSE_INIT_PROJECT_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-sk-lf-fincrime-local}
+      LANGFUSE_INIT_USER_EMAIL: admin@fincrime.local
+      LANGFUSE_INIT_USER_NAME: admin
+      LANGFUSE_INIT_USER_PASSWORD: ${LANGFUSE_ADMIN_PASSWORD:-fincrime-local-only}
+
+  clickhouse:
+    profiles: [observability]
+    image: docker.io/clickhouse/clickhouse-server:${CLICKHOUSE_VERSION:-26.3.62.3}
+    restart: unless-stopped
+    user: "101:101"
+    environment:
+      CLICKHOUSE_DB: default
+      CLICKHOUSE_USER: clickhouse
+      CLICKHOUSE_PASSWORD: ${LANGFUSE_CLICKHOUSE_PASSWORD:-clickhouse}
+    volumes:
+      - langfuse_clickhouse_data:/var/lib/clickhouse
+      - langfuse_clickhouse_logs:/var/log/clickhouse-server
+    healthcheck:
+      test: wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    profiles: [observability]
+    image: cgr.dev/chainguard/minio
+    restart: unless-stopped
+    entrypoint: sh
+    command: -c 'mkdir -p /data/langfuse && minio server --address ":9000" --console-address ":9001" /data'
+    environment:
+      MINIO_ROOT_USER: minio
+      MINIO_ROOT_PASSWORD: ${LANGFUSE_MINIO_PASSWORD:-miniosecret}
+    volumes:
+      - langfuse_minio_data:/data
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    profiles: [observability]
+    image: docker.io/redis:7
+    restart: unless-stopped
+    command: --requirepass ${LANGFUSE_REDIS_PASSWORD:-myredissecret} --maxmemory-policy noeviction
+    volumes:
+      - langfuse_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${LANGFUSE_REDIS_PASSWORD:-myredissecret}", "ping"]
+      interval: 3s
+      timeout: 10s
+      retries: 10
+
+  postgres:
+    profiles: [observability]
+    image: docker.io/postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LANGFUSE_PG_PASSWORD:-postgres}
+      POSTGRES_DB: postgres
+    volumes:
+      - langfuse_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
 volumes:
+  fincrime_data:
   qdrant_data:
+  langfuse_postgres_data:
+  langfuse_clickhouse_data:
+  langfuse_clickhouse_logs:
+  langfuse_minio_data:
+  langfuse_redis_data:

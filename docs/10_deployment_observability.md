@@ -58,3 +58,15 @@ Environments: `dev` → `staging` → `prod`, each with separate subscriptions/r
 2. **AI quality:** faithfulness, citation accuracy, routing accuracy, completion rate.
 3. **Cost:** tokens and $ per case, per model, per agent.
 4. **Business:** handling time, time saved, approval/override rates, satisfaction.
+
+## 10.6 As built (Day 8, decision D23)
+| Piece | Where | Notes |
+|---|---|---|
+| Images | `Dockerfile` (targets `api`, `ui`) | Multi-stage, uv from the lock file, `python:3.11-slim`, non-root user 10001, health checks, no secrets in layers (an optional proxy CA is passed as a build secret). The UI image holds only the UI libraries |
+| Stack | `docker-compose.yml` | `seed` (one-off: `fincrime seed` = generate, train, index, each only if missing) → `api` (healthy) → `ui`; `qdrant`; volume `fincrime_data` for data, models, checkpoints, audit and signing keys; all ports bound to 127.0.0.1 |
+| Langfuse | `docker compose --profile observability up -d` | Web, worker, Postgres, ClickHouse, Redis, MinIO (trimmed from Langfuse's official compose); first start creates the project and API keys from `LANGFUSE_INIT_*` |
+| Tracing | `src/fincrime/observability.py` | Langfuse SDK (OpenTelemetry-based) callback on every case run: one trace per run, session = case id, user and mode as tags; PII redacted before export; off unless `LANGFUSE_PUBLIC_KEY`/`LANGFUSE_SECRET_KEY` are set |
+| Metrics / cost | UI **Metrics** page, `GET /metrics/summary` | Cases by status, tokens and $ per case, P50/P95 run time, recommendations, override rate, satisfaction, latest eval gates; scoped to what the user may see |
+| CI/CD | `.github/workflows/ci.yml` | ruff + format, mypy ratchet (`tools/mypy_ratchet.py`), pytest, gitleaks; mock eval gate on PRs and nightly; build + Trivy (fails on fixable CRITICAL) for both images; push to GHCR (`ghcr.io/<owner>/fincrime-api|ui`, SHA + `latest`) on main. Actions pinned to commit SHAs |
+
+Not built locally: Prometheus/Grafana (the Metrics page and Langfuse cover the local need), staging/production deploy (stretch).

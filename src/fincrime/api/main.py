@@ -52,7 +52,7 @@ from .schemas import (
 
 app = FastAPI(
     title="FinCrime AI",
-    version="0.7.0",
+    version="0.8.0",
     description="Multi-agent financial crime investigation platform (synthetic data).",
 )
 bearer = HTTPBearer(auto_error=False)
@@ -510,3 +510,9 @@ def get_case_report(
         headers["Content-Disposition"] = f'attachment; filename="{case_id}_report.pdf"'
         return Response(to_pdf(rep), media_type="application/pdf", headers=headers)
     return rep.model_dump(mode="json")
+
+
+# Day 8 (D23): endpoints for the analyst UI. Imported last: the module uses the helpers above.
+from .workbench import router as _workbench  # noqa: E402
+
+app.include_router(_workbench)

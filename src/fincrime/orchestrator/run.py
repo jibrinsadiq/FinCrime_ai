@@ -143,8 +143,11 @@ def stream_case(
                 saver.delete_thread(case_id)
             inp = {"case_id": case_id}
 
+    from fincrime import observability
+
+    run_config = {**config, **observability.run_config(case_id, p.user_id, mode)}  # Day 8 tracing
     try:
-        for chunk in graph.stream(inp, config, context=ctx, stream_mode="updates", durability="sync"):
+        for chunk in graph.stream(inp, run_config, context=ctx, stream_mode="updates", durability="sync"):
             for node, update in chunk.items():
                 if node == "__interrupt__":
                     stage = update[0].value.get("stage") if update else "review"
@@ -165,6 +168,8 @@ def stream_case(
             db.commit()
         yield {"node": "end", "status": "failed", "error": msg, "next": stage.split(","), "resumable": True}
         return
+    finally:
+        observability.flush()
     if inp is None or mode == "resume":
         _resolve_dead_letters(url, case_id)
     yield _end(graph, config)

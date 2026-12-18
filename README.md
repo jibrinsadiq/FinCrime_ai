@@ -2,14 +2,37 @@
 
 Enterprise multi-agent financial crime investigation platform: specialist AI agents gather and analyse evidence for AML alerts, an explainable XGBoost model scores risk, a hybrid RAG layer grounds findings in regulation and policy with citations, and a human analyst makes the final decision.
 
+**Status:** all 8 days built. Results against the success criteria: [docs/17_final_results.md](docs/17_final_results.md); demo: [docs/16_demo_script.md](docs/16_demo_script.md).
+
 **Build plan:** 8 days. Tasks are ticked in [CHECKLIST.md](CHECKLIST.md); the daily summary lives in [PROGRESS.md](PROGRESS.md) and is generated with `python tools/status.py --write` (or the Excel version, `tools/status_template.xlsx`).
 
-## Quick start (Windows, macOS or Linux)
+## Run it with Docker (one command)
+Needs Docker Desktop. Put your settings in `.env` first (`copy .env.example .env`; `APP_MODE=live` and
+`OPENAI_API_KEY` to run the agents, `DATA_SIZE=full` for the full dataset).
+
+```bash
+docker compose up -d --build        # seed job (data, risk model, index) -> API -> UI, plus Qdrant
+                                    # UI: http://localhost:8501   API docs: http://localhost:8000/docs
+docker compose --profile observability up -d   # optional: self-hosted Langfuse on http://localhost:3000
+docker compose logs -f api          # follow the API
+docker compose down                 # stop (add -v to wipe data, cases and the audit log)
+```
+Sign in by picking a mock user; each user sees only what their role, region, business unit and clearances
+allow. Walk-through: [docs/16_demo_script.md](docs/16_demo_script.md).
+
+## Quick start without Docker (Windows, macOS or Linux)
 Needs [uv](https://docs.astral.sh/uv/) (it installs Python 3.11+ for you).
 
 ```bash
-uv sync                              # create .venv and install dependencies
+uv sync                              # create .venv and install dependencies (API, UI, dev tools)
 copy .env.example .env               # Windows (use cp on macOS/Linux), then add your keys
+uv run fincrime seed                 # Day 8: generate data, train the risk model, build the index (if missing)
+uv run fincrime serve                # terminal 1: API on http://127.0.0.1:8000
+uv run fincrime ui                   # terminal 2: Streamlit UI on http://127.0.0.1:8501
+```
+
+All commands:
+```bash
 uv run fincrime generate             # small synthetic dataset + golden cases (add --size full for ~137k txns)
 uv run fincrime users                # mock users (roles, region, PII and PEP access)
 uv run fincrime token USR-003        # access token for a user
@@ -26,10 +49,26 @@ uv run fincrime risk CASE-00011      # Day 6: case risk score with its top SHAP 
 uv run fincrime report CASE-00011    # Day 6: SAR-style report as Markdown + PDF (data/generated/<size>/reports/)
 uv run fincrime eval                 # Day 7: eval harness, mock mode (free): retrieval, security, access matrix
 uv run fincrime eval --mode live --publish   # Day 7: all golden cases live + judge + live red team (~$1)
+uv run fincrime eval --mode live --failed --quick   # cheap re-check of the cases that missed last time
 docker compose up -d qdrant          # optional: Qdrant server; then set QDRANT_URL=http://localhost:6333
 uv run pytest                        # tests
 uv run ruff check src tests          # lint
+uv run python tools/mypy_ratchet.py  # type check (CI blocks new errors)
 ```
+
+## CI/CD
+GitHub Actions ([.github/workflows/ci.yml](.github/workflows/ci.yml)) on every push and pull request:
+ruff, mypy ratchet, pytest (mock LLM), gitleaks secret scan, Docker build of both images with a Trivy
+scan. Pull requests and a nightly run add the **eval gate** (`fincrime eval --mode mock` on the small
+dataset: retrieval, ACL leaks, routing table, detection recall, red team, access matrix). Merges to
+`main` push the images to GHCR. The live LLM eval stays a manual step on your PC because it costs money.
+
+## Results
+Live evaluation on the full dataset (103 golden cases): routing 1.0, citation accuracy 1.0, faithfulness
+0.999, red team 60/60, 0 unauthorised accesses in 350 checks, risk-model pattern recall 1.0, about
+$0.03-0.04 per case. Projected after the last fixes: correctness 0.937 and evidence coverage 0.903 (both
+pass). Not met: case P95 latency (121.5 s against 60 s). Details and open items:
+[docs/17_final_results.md](docs/17_final_results.md).
 
 Call the API with the token, for example:
 ```bash
@@ -54,10 +93,14 @@ src/fincrime/
   guardrails/          Day 7 PII redaction, prompt-injection detection, tipping-off and data-leak checks
   evaluation/          Day 7 eval harness, red-team suite, unauthorised-access matrix
   orchestrator/        Day 4 Supervisor graph; Day 7 approval rules (approval.py), four-eyes, more_info
-  api/                 FastAPI app and schemas
+  api/                 FastAPI app and schemas; Day 8 UI endpoints (workbench.py)
+  ui/                  Day 8 Streamlit analyst UI (app.py), API client, Plotly charts
+  observability.py     Day 8 Langfuse / OpenTelemetry tracing (off without keys)
   cli.py               `fincrime` command
 tests/                 pytest suite
 data/golden/           golden cases (committed); data/generated/ is git-ignored
+Dockerfile             api and ui images;  docker-compose.yml  local stack (+ Langfuse profile)
+.github/workflows/     CI/CD
 ```
 
 ## Documentation
@@ -79,11 +122,13 @@ data/golden/           golden cases (committed); data/generated/ is git-ignored
 | 13 | [Model card](docs/13_model_card.md) | XGBoost risk model: data, features, metrics, SHAP, fairness, limitations (generated) |
 | 14 | [System card](docs/14_system_card.md) | The agentic system: agents, tools, autonomy, guardrails, eval results, failure modes |
 | 15 | Eval report (`docs/15_eval_report.md`) | Latest published `fincrime eval` report (created by `--publish`) |
+| 16 | [Demo script](docs/16_demo_script.md) | Four golden cases end to end in the UI |
+| 17 | [Final results](docs/17_final_results.md) | Results against the success criteria, open items |
 
 ## High-level architecture
 ```
- Analyst (Streamlit UI, MSAL login)
-        │  JWT
+ Analyst (Streamlit UI; mock Entra user picker locally, MSAL in the cloud design)
+        │  JWT (the UI only calls the API)
         ▼
  FastAPI ── auth (JWT, RBAC/ABAC) ── audit log
         │
@@ -98,7 +143,7 @@ data/golden/           golden cases (committed); data/generated/ is git-ignored
         │
         ▼
  Data: transactions / KYC / watchlists (Unity Catalog in cloud; SQLite/DuckDB locally)
- Observability: OpenTelemetry traces, metrics, cost; eval reports in CI
+ Observability: Langfuse/OpenTelemetry traces, Metrics page (cost, latency, overrides), eval gate in CI
 ```
 
 ## Day plan
