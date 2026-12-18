@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import timedelta
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -21,12 +22,13 @@ from langchain_core.tools import StructuredTool
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import ValidationError
+from sqlalchemy import select
 
 from fincrime.agents.schemas import SUBMISSION_SCHEMAS, validate
 from fincrime.audit.log import record
 from fincrime.case.state import AgentFinding, ErrorRecord, EvidenceItem
 from fincrime.config import PROJECT_ROOT, get_settings
-from fincrime.db.models import Transaction
+from fincrime.db.models import Counterparty, Transaction
 from fincrime.tools.registry import ALLOWLISTS, TOOLS, ToolContext, call_tool
 
 PROMPT_DIR = PROJECT_ROOT / "prompts"
@@ -73,34 +75,78 @@ def _lc_tools(agent: str) -> list[StructuredTool]:
 
 
 MAX_LINKED_COUNTERPARTIES = 15
+MAX_LINKED_LEGS = 15
 
 
-def with_counterparties(db: Any, evidence: list[EvidenceItem]) -> list[EvidenceItem]:
-    """Attach the counterparty of each cited transaction as evidence (Day 7 eval fix, D20).
+def other_leg(db: Any, t: Transaction, scope_accounts: set[str]) -> str | None:
+    """The matching leg of an internal transfer: same amount, opposite direction, on the account the
+    counterparty stands for, booked within an hour, and inside the case."""
+    cpt = db.get(Counterparty, t.counterparty_id)
+    if cpt is None or not cpt.is_internal or cpt.linked_account_id not in scope_accounts:
+        return None
+    mirror = db.scalars(
+        select(Counterparty.counterparty_id).where(
+            Counterparty.is_internal.is_(True), Counterparty.linked_account_id == t.account_id
+        )
+    ).first()
+    if mirror is None:
+        return None
+    window = timedelta(hours=1)
+    leg = db.scalars(
+        select(Transaction.txn_id).where(
+            Transaction.account_id == cpt.linked_account_id,
+            Transaction.counterparty_id == mirror,
+            Transaction.direction == ("in" if t.direction == "out" else "out"),
+            Transaction.amount_usd == t.amount_usd,
+            Transaction.timestamp.between(t.timestamp - window, t.timestamp + window),
+        )
+    ).first()
+    return leg
 
-    The second live eval found counterparty ids were still left out even when the agent cited the
-    transaction itself. The link is a fact in the data, so it is added deterministically and marked as
-    such in the note; the agent's own items are kept unchanged and first."""
+
+def with_linked_evidence(
+    db: Any, evidence: list[EvidenceItem], scope_accounts: set[str] | None = None
+) -> list[EvidenceItem]:
+    """Attach facts that follow from a cited transaction (Day 7 eval fixes, D20/D21).
+
+    - its counterparty (the second live eval found counterparty ids left out even when the
+      transaction itself was cited);
+    - for an internal transfer between two accounts of the case, the other leg (the third live eval
+      found 24 transfers cited from one account only).
+    The links are facts in the data, so they are added deterministically and marked as such in the
+    note; the agent's own items are kept unchanged and first."""
     have = {e.ref for e in evidence}
-    added: list[EvidenceItem] = []
+    cpts: list[EvidenceItem] = []
+    legs: list[EvidenceItem] = []
     for e in evidence:
-        if len(added) >= MAX_LINKED_COUNTERPARTIES:
-            break
         if not e.ref.startswith("TXN-"):
             continue
         t = db.get(Transaction, e.ref)
-        cpt = t.counterparty_id if t is not None else None
-        if cpt and cpt not in have:
-            have.add(cpt)
-            added.append(
+        if t is None:
+            continue
+        if len(cpts) < MAX_LINKED_COUNTERPARTIES and t.counterparty_id not in have:
+            have.add(t.counterparty_id)
+            cpts.append(
                 EvidenceItem(
-                    ref=cpt,
+                    ref=t.counterparty_id,
                     kind="counterparty",
                     note=f"Counterparty of {e.ref} (linked automatically)",
                     source_agent=e.source_agent,
                 )
             )
-    return evidence + added
+        if scope_accounts and len(legs) < MAX_LINKED_LEGS:
+            leg = other_leg(db, t, scope_accounts)
+            if leg and leg not in have:
+                have.add(leg)
+                legs.append(
+                    EvidenceItem(
+                        ref=leg,
+                        kind="transaction",
+                        note=f"Other leg of internal transfer {e.ref} (linked automatically)",
+                        source_agent=e.source_agent,
+                    )
+                )
+    return evidence + cpts + legs
 
 
 def run_agent(
@@ -312,8 +358,10 @@ def run_agent(
             summary=sub["summary"],
             typologies=sub["typologies"],
             risk_signals=sub["risk_signals"],
-            evidence=with_counterparties(
-                ctx.db, [EvidenceItem(**e, source_agent=agent) for e in sub["evidence"]]
+            evidence=with_linked_evidence(
+                ctx.db,
+                [EvidenceItem(**e, source_agent=agent) for e in sub["evidence"]],
+                ctx.scope_accounts(),
             ),
             confidence=sub["confidence"],
             primary_typology=sub.get("primary_typology"),
