@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from fincrime.auth.tokens import Principal
@@ -70,7 +70,30 @@ class Narrative(BaseModel):
 
 class ComplianceSubmission(SpecialistSubmission):
     recommendation: Literal["close_false_positive", "escalate_l2", "draft_sar"]
+    primary_typology: Typology | None = Field(
+        default=None,
+        description=(
+            "The one typology that best explains the case: what the SAR is filed under. "
+            "Null when you recommend close_false_positive."
+        ),
+    )
     narrative: Narrative
+
+    @model_validator(mode="after")
+    def _typology_consistency(self) -> ComplianceSubmission:
+        """Day 7 eval fix (D20): a closed case has no suspected typology; an open one has exactly one
+        primary typology, listed first in `typologies` (the rest are secondary indicators)."""
+        if self.recommendation == "close_false_positive":
+            self.primary_typology = None
+            self.typologies = []
+        else:
+            if self.primary_typology is None and self.typologies:
+                self.primary_typology = self.typologies[0]
+            if self.primary_typology is not None:
+                self.typologies = [self.primary_typology] + [
+                    t for t in self.typologies if t != self.primary_typology
+                ]
+        return self
 
 
 SUBMISSION_SCHEMAS: dict[str, type[SpecialistSubmission]] = {

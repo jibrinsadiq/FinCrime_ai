@@ -106,6 +106,7 @@ class AgentFinding(BaseModel):
     agent: str
     summary: str
     typologies: list[str] = []
+    primary_typology: str | None = None  # Compliance & Reporting only: what the SAR is filed under
     risk_signals: list[str] = []
     evidence: list[EvidenceItem] = []
     confidence: float = Field(ge=0, le=1, default=0.5)
