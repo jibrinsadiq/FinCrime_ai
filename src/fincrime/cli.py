@@ -95,6 +95,20 @@ def main(argv: list[str] | None = None) -> int:
     evp.add_argument("--workers", type=int, default=None, help="golden cases run in parallel (live)")
     evp.add_argument("--cases", type=int, default=None, help="only the first N golden cases (live)")
     evp.add_argument("--no-redteam-live", action="store_true", help="skip the live red-team run")
+    evp.add_argument(
+        "--failed",
+        action="store_true",
+        help="live: re-run only the cases that missed a target in the last full live run",
+    )
+    evp.add_argument(
+        "--patterns", default=None, help="live: only these patterns, e.g. mule_network,layering_shell"
+    )
+    evp.add_argument("--case-ids", default=None, help="live: only these cases, e.g. CASE-00022,CASE-00050")
+    evp.add_argument(
+        "--quick",
+        action="store_true",
+        help="live: agents only on the selected cases (no retrieval, red team, access matrix or judge)",
+    )
     evp.add_argument("--publish", action="store_true", help="also copy the Markdown report to docs/")
     tr = sub.add_parser("train-risk", help="train the XGBoost risk model on the active dataset (Day 6)")
     tr.add_argument("--quick", action="store_true", help="skip the grid search (fixed parameters)")
@@ -359,6 +373,39 @@ def _llm_preflight() -> str | None:
     return None
 
 
+def _select_cases(args: argparse.Namespace, baseline: dict | None) -> list[str] | None:
+    """Golden case ids for --failed / --patterns / --case-ids (None = no selection)."""
+    from fincrime.evaluation import harness
+
+    if not (args.failed or args.patterns or args.case_ids):
+        return None
+    golden = [
+        _json_loads(x)
+        for x in (get_settings().active_data_dir() / "golden_cases.jsonl").read_text().splitlines()
+        if x.strip()
+    ]
+    ids = [g["case_id"] for g in golden]
+    if args.failed:
+        if baseline is None:
+            raise SystemExit("--failed needs a previous full live run (eval_live_latest.json)")
+        failed = set(harness.failing_case_ids(baseline))
+        ids = [i for i in ids if i in failed]
+    if args.patterns:
+        pats = {x.strip() for x in args.patterns.split(",") if x.strip()}
+        keep = {g["case_id"] for g in golden if g["pattern"] in pats}
+        ids = [i for i in ids if i in keep]
+    if args.case_ids:
+        want = {x.strip() for x in args.case_ids.split(",") if x.strip()}
+        ids = [i for i in ids if i in want]
+    return ids
+
+
+def _json_loads(x: str) -> dict:
+    import json
+
+    return json.loads(x)
+
+
 def _eval(args: argparse.Namespace) -> int:
     import os
     import shutil
@@ -378,19 +425,49 @@ def _eval(args: argparse.Namespace) -> int:
         print(
             "Live eval: every golden case is re-run from scratch (earlier runs of those cases are replaced)."
         )
+    import json as _json
+
     from fincrime.evaluation import harness
 
-    rep = harness.run(
-        args.mode, workers=args.workers, cases=args.cases, redteam_live=not args.no_redteam_live
-    )
     out = get_settings().active_data_dir() / "eval"
+    baseline_path = out / f"eval_{args.mode}_latest.json"
+    baseline = _json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path.exists() else None
+    case_ids = _select_cases(args, baseline) if args.mode == "live" else None
+    if case_ids is not None and not case_ids:
+        print("No cases match that selection; nothing to run.")
+        return 0
+    rep = harness.run(
+        args.mode,
+        workers=args.workers,
+        cases=args.cases,
+        redteam_live=not args.no_redteam_live,
+        case_ids=case_ids,
+        quick=args.quick,
+    )
     j, m = harness.write(rep, out)
+    partial = rep["run"].get("partial")
     print()
+    if partial:
+        print(f"Partial run: {rep['run']['golden_cases']} cases; the metrics below cover only these.")
     for t in rep["thresholds"]:
         if t["status"] != "skipped":
             print(f"  {t['status']:<6} {t['metric']:<38} {t['value']!s:<10} target {t['op']} {t['target']}")
-    print(f"\n{'PASSED' if rep['passed'] else 'FAILED: ' + ', '.join(rep['gate_failures'])}")
+    if partial and baseline and rep["sections"].get("cases"):
+        proj = harness.project(baseline, rep)
+        print(
+            f"\nProjected over all {proj['cases']} cases (this run for {proj['replaced']}, "
+            f"the last full run for the rest):"
+        )
+        for metric, v in proj["metrics"].items():
+            print(
+                f"  {'pass' if v['ok'] else 'FAIL':<6} {metric:<38} {v['value']!s:<10} target {v['target']}"
+            )
+        print("Run a full eval before you close the day: the other cases were not re-run.")
+    else:
+        print(f"\n{'PASSED' if rep['passed'] else 'FAILED: ' + ', '.join(rep['gate_failures'])}")
     print(f"Report: {m}\n        {j}")
+    if partial:
+        return 0
     if args.publish:
         dest = PROJECT_ROOT / "docs" / "15_eval_report.md"
         shutil.copyfile(m, dest)

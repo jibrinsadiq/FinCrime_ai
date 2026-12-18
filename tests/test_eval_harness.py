@@ -77,7 +77,55 @@ def test_eval_harness_end_to_end_with_mock_agents(monkeypatch, db, golden, users
     j, md = harness.write(rep, tmp_path)
     text = md.read_text(encoding="utf-8")
     assert "# FinCrime AI evaluation report" in text and "Golden cases (live)" in text
-    assert (tmp_path / "eval_live_latest.json").exists()
+    # A subset of cases is a partial run: it must not replace the last full run (the baseline)
+    assert rep["run"]["partial"] and (tmp_path / "eval_live_partial_latest.json").exists()
+    assert not (tmp_path / "eval_live_latest.json").exists()
+
+    # --quick: agents only, on chosen cases
+    first = [c["case_id"] for c in rep["sections"]["cases"]][:2]
+    quick = harness.run("live", case_ids=first, quick=True, log=lambda *_: None)
+    assert [c["case_id"] for c in quick["sections"]["cases"]] == first
+    assert (
+        "retrieval.ndcg@5" not in quick["metrics"] and "security.unauthorised_access" not in quick["metrics"]
+    )
+    assert all(c["judge"] is None for c in quick["sections"]["cases"])
+    assert "citations.evidence_coverage" in quick["metrics"]
+    _, qmd = harness.write(quick, tmp_path / "q")
+    assert "Golden cases (live)" in qmd.read_text(encoding="utf-8")
+
+
+def _case(cid, **kw):
+    base = {
+        "case_id": cid,
+        "correctness": 1.0,
+        "correctness_all_tags": 1.0,
+        "evidence_coverage": 1.0,
+        "routing_ok": True,
+        "tool_accuracy": 1.0,
+        "param_accuracy": 1.0,
+        "complete": True,
+    }
+    return {**base, **kw}
+
+
+def test_failing_cases_and_projection():
+    baseline = {
+        "sections": {
+            "cases": [
+                _case("CASE-1"),
+                _case("CASE-2", evidence_coverage=0.5),
+                _case("CASE-3", complete=False),
+                _case("CASE-4"),
+            ]
+        }
+    }
+    assert harness.failing_case_ids(baseline) == ["CASE-2", "CASE-3"]
+    before = harness.project(baseline, {"sections": {"cases": []}})
+    assert before["metrics"]["citations.evidence_coverage"]["value"] == 0.875
+    fixed = {"sections": {"cases": [_case("CASE-2"), _case("CASE-3")]}}
+    after = harness.project(baseline, fixed)
+    assert after["replaced"] == 2 and after["cases"] == 4
+    assert all(v["value"] == 1.0 and v["ok"] for v in after["metrics"].values())
 
 
 def test_score_case_counts_expected_tools(db, golden, users):

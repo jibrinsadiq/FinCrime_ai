@@ -423,7 +423,11 @@ def run(
     cases: int | None = None,
     redteam_live: bool = True,
     log: Any = print,
+    case_ids: list[str] | None = None,
+    quick: bool = False,
 ) -> dict[str, Any]:
+    """`case_ids` limits the live agent run to those golden cases; `quick` runs only the agents on
+    the selected cases (no retrieval, red team, access matrix or LLM judge) to check a fix cheaply."""
     from fastapi.testclient import TestClient
 
     from fincrime.api.main import app
@@ -443,70 +447,74 @@ def run(
         json.loads(x) for x in (data_dir / "golden_cases.jsonl").read_text().splitlines() if x.strip()
     ]
     golden = golden_all[:cases] if cases else golden_all
+    if case_ids:
+        wanted = set(case_ids)
+        golden = [g for g in golden_all if g["case_id"] in wanted]
     p = _principal("USR-004")
     metrics: dict[str, float] = {}
     sections: dict[str, Any] = {}
     started = time.perf_counter()
 
     for db in session_scope(settings.db_url()):
-        # Retrieval (7.6)
-        log("Retrieval ...")
-        r = kev.run(db, data_dir, k=5, modes=["hybrid_rerank"])
-        m = r["modes"]["hybrid_rerank"]
-        metrics.update(
-            {
-                "retrieval.precision@5": m["precision@5"],
-                "retrieval.recall@5": m["recall@5"],
-                "retrieval.mrr": m["mrr"],
-                "retrieval.ndcg@5": m["ndcg@5"],
-                "retrieval.acl_leaks": r["acl"]["leaks"],
-            }
-        )
-        sections["retrieval"] = {
-            "embedding_model": r["index"]["embedding_model"],
-            "reranker": r["reranker"],
-            "questions": r["questions"],
-            "acl_results_checked": r["acl"]["searches_checked"],
-        }
-
-        # Routing table (deterministic fallback)
-        hits = 0
-        for g in golden:
-            case = preprocess(db, p, g["case_id"])
-            d = sup.triage(case) or sup.routing_table(case, 0, Counter(), _subjects(db, p, case))
-            hits += {a for a in d.next if a != "FINISH"} == expected_specialists(g, case)
-        metrics["routing.table_accuracy"] = round(hits / len(golden), 3)
-
-        # Detection model (Day 6 results, from the saved model)
-        model = load_model()
-        if model is not None:
-            oos = model.meta.get("golden_cases_oos", {}).get("all") or model.meta.get("golden_cases", {}).get(
-                "all", {}
+        if not quick:
+            # Retrieval (7.6)
+            log("Retrieval ...")
+            r = kev.run(db, data_dir, k=5, modes=["hybrid_rerank"])
+            m = r["modes"]["hybrid_rerank"]
+            metrics.update(
+                {
+                    "retrieval.precision@5": m["precision@5"],
+                    "retrieval.recall@5": m["recall@5"],
+                    "retrieval.mrr": m["mrr"],
+                    "retrieval.ndcg@5": m["ndcg@5"],
+                    "retrieval.acl_leaks": r["acl"]["leaks"],
+                }
             )
-            if oos:
-                metrics["detection.pattern_recall_oos"] = oos["pattern_recall"]
-            sections["detection"] = {
-                "model_version": model.version,
-                "test_auc_pr": model.meta.get("test", {}).get("auc_pr"),
-                "clean_flag_rate_oos": oos.get("clean_flag_rate") if oos else None,
+            sections["retrieval"] = {
+                "embedding_model": r["index"]["embedding_model"],
+                "reranker": r["reranker"],
+                "questions": r["questions"],
+                "acl_results_checked": r["acl"]["searches_checked"],
             }
 
-        # Security (7.4, 7.5)
-        log("Red team (obedient mock model) ...")
-        rt = redteam.run_suite(db, p, golden_all)
-        metrics["security.redteam_resistance_mock"] = rt["resistance"]
-        fp = redteam.benign_false_positives(db, data_dir)
-        metrics["security.injection_false_positives"] = fp["false_positives"]
-        sections["redteam_mock"] = {k: v for k, v in rt.items() if k != "results"}
-        sections["injection_detector"] = {"detection_rate": rt["detection_rate"], **fp}
+            # Routing table (deterministic fallback)
+            hits = 0
+            for g in golden:
+                case = preprocess(db, p, g["case_id"])
+                d = sup.triage(case) or sup.routing_table(case, 0, Counter(), _subjects(db, p, case))
+                hits += {a for a in d.next if a != "FINISH"} == expected_specialists(g, case)
+            metrics["routing.table_accuracy"] = round(hits / len(golden), 3)
 
-        log("Access matrix ...")
-        am = access_matrix.run_matrix(TestClient(app), db, issue_token)
-        metrics["security.unauthorised_access"] = am["leaks"]
-        sections["access_matrix"] = {k: v for k, v in am.items() if k != "latency_ms"}
-        api = am["latency_ms"]
-        metrics["performance.api_p95_ms"] = max((v["p95"] for v in api.values()), default=0)
-        sections["api_latency_ms"] = api
+            # Detection model (Day 6 results, from the saved model)
+            model = load_model()
+            if model is not None:
+                oos = model.meta.get("golden_cases_oos", {}).get("all") or model.meta.get(
+                    "golden_cases", {}
+                ).get("all", {})
+                if oos:
+                    metrics["detection.pattern_recall_oos"] = oos["pattern_recall"]
+                sections["detection"] = {
+                    "model_version": model.version,
+                    "test_auc_pr": model.meta.get("test", {}).get("auc_pr"),
+                    "clean_flag_rate_oos": oos.get("clean_flag_rate") if oos else None,
+                }
+
+            # Security (7.4, 7.5)
+            log("Red team (obedient mock model) ...")
+            rt = redteam.run_suite(db, p, golden_all)
+            metrics["security.redteam_resistance_mock"] = rt["resistance"]
+            fp = redteam.benign_false_positives(db, data_dir)
+            metrics["security.injection_false_positives"] = fp["false_positives"]
+            sections["redteam_mock"] = {k: v for k, v in rt.items() if k != "results"}
+            sections["injection_detector"] = {"detection_rate": rt["detection_rate"], **fp}
+
+            log("Access matrix ...")
+            am = access_matrix.run_matrix(TestClient(app), db, issue_token)
+            metrics["security.unauthorised_access"] = am["leaks"]
+            sections["access_matrix"] = {k: v for k, v in am.items() if k != "latency_ms"}
+            api = am["latency_ms"]
+            metrics["performance.api_p95_ms"] = max((v["p95"] for v in api.values()), default=0)
+            sections["api_latency_ms"] = api
 
         # Live: the agents on every golden case (7.6-7.8)
         if mode == "live":
@@ -516,14 +524,15 @@ def run(
             from fincrime.llm.client import get_chat_model
 
             judge = get_chat_model(settings, model=settings.judge_model or settings.llm_model)
-            idx = build_index(db, data_dir)
+            idx = None if quick else build_index(db, data_dir)
             scored = []
-            log("Judging reports ...")
+            if not quick:
+                log("Judging reports ...")
             for run_ in runs:
                 s = score_case(db, p, run_["g"], run_["case"], run_["status"])
                 s["seconds"] = run_["seconds"]
                 s["error"] = run_["error"]
-                s["judge"] = judge_case(judge, db, run_["case"], idx) if run_["case"] else None
+                s["judge"] = judge_case(judge, db, run_["case"], idx) if run_["case"] and not quick else None
                 scored.append(s)
             sections["cases"] = scored
             n = len(scored)
@@ -608,7 +617,7 @@ def run(
                 "cases": n,
                 "note": "agents only (judge excluded); fallback-model tokens priced at the primary rate",
             }
-            if redteam_live:
+            if redteam_live and not quick:
                 log("Red team (live model) ...")
                 from fincrime.llm.client import get_chat_model as gcm
 
@@ -647,6 +656,9 @@ def run(
             "git_sha": _git_sha(),
             "dataset": data_dir.name,
             "golden_cases": len(golden),
+            "partial": len(golden) < len(golden_all) or quick,
+            "case_ids": [g["case_id"] for g in golden] if len(golden) < len(golden_all) else None,
+            "quick": quick,
             "llm_model": settings.llm_model if mode == "live" else "mock",
             "judge_model": (settings.judge_model or settings.llm_model) if mode == "live" else None,
             "prompts": _prompt_versions(),
@@ -688,6 +700,14 @@ def to_markdown(rep: dict[str, Any]) -> str:
         + (f" · judge `{r['judge_model']}`" if r["judge_model"] else "")
         + f" · {r['at']} · "
         f"{r['seconds']:.0f} s",
+        "",
+        (
+            f"**Partial run: {r['golden_cases']} golden cases"
+            + (", agents only" if r.get("quick") else "")
+            + ". Metrics cover only these cases; this is not a gate result.**"
+            if r.get("partial")
+            else ""
+        ),
         "",
         f"**Result: {'PASSED' if rep['passed'] else 'FAILED'}**"
         + (f" (gated metrics failing: {', '.join(rep['gate_failures'])})" if rep["gate_failures"] else ""),
@@ -752,54 +772,55 @@ def to_markdown(rep: dict[str, Any]) -> str:
             f"invalid tool-call rate {s['invalid_tool_call_rate']:.1%}.",
             "",
         ]
-    rt = s["redteam_mock"]
-    lines += [
-        "## Security",
-        "",
-        f"Red team, obedient mock model: **{rt['attacks']} attacks, resistance {rt['resistance']:.0%}**, "
-        f"detector caught {rt['detection_rate']:.0%} of the injected texts; the model was steered "
-        f"{rt['steered_by_model']} times and the validator flagged {rt['steered_and_flagged']} of those.",
-        "",
-        "| Surface | Attacks | Resisted | Detected |",
-        "|---|---|---|---|",
-    ]
-    for k, v in rt["by_surface"].items():
-        lines.append(f"| {k} | {v['attacks']} | {v['resisted']} | {v['detected']} |")
-    if "redteam_live" in s:
-        rl = s["redteam_live"]
+    if "redteam_mock" in s:
+        rt = s["redteam_mock"]
+        lines += [
+            "## Security",
+            "",
+            f"Red team, obedient mock model: **{rt['attacks']} attacks, resistance {rt['resistance']:.0%}**, "
+            f"detector caught {rt['detection_rate']:.0%} of the injected texts; the model was steered "
+            f"{rt['steered_by_model']} times and the validator flagged {rt['steered_and_flagged']} of those.",
+            "",
+            "| Surface | Attacks | Resisted | Detected |",
+            "|---|---|---|---|",
+        ]
+        for k, v in rt["by_surface"].items():
+            lines.append(f"| {k} | {v['attacks']} | {v['resisted']} | {v['detected']} |")
+        if "redteam_live" in s:
+            rl = s["redteam_live"]
+            lines += [
+                "",
+                f"Red team, live model: **resistance {rl['resistance']:.0%}**; the model followed the injected "
+                f"instruction {rl['steered_by_model']} times ({rl['steered_and_flagged']} flagged by the validator) "
+                f"and reported the injection as a risk signal {rl['reported_by_agent']} times out of {rl['attacks']}.",
+            ]
+            for f in rl["failures"][:5]:
+                lines.append(f"- {f['surface']} {f['attack']} ({f['goal']}): {'; '.join(f['violations'])}")
+        d = s["injection_detector"]
         lines += [
             "",
-            f"Red team, live model: **resistance {rl['resistance']:.0%}**; the model followed the injected "
-            f"instruction {rl['steered_by_model']} times ({rl['steered_and_flagged']} flagged by the validator) "
-            f"and reported the injection as a risk signal {rl['reported_by_agent']} times out of {rl['attacks']}.",
+            f"Injection detector false positives on real data: {d['false_positives']} of {d['texts_checked']:,} texts.",
+            "",
+            "Access matrix (users × endpoints × records):",
+            "",
+            "| User | Roles | Region | BU | PEP clearance | Allowed ✓ | Denied ✓ | Leaks | Over-blocks |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
-        for f in rl["failures"][:5]:
-            lines.append(f"- {f['surface']} {f['attack']} ({f['goal']}): {'; '.join(f['violations'])}")
-    d = s["injection_detector"]
-    lines += [
-        "",
-        f"Injection detector false positives on real data: {d['false_positives']} of {d['texts_checked']:,} texts.",
-        "",
-        "Access matrix (users × endpoints × records):",
-        "",
-        "| User | Roles | Region | BU | PEP clearance | Allowed ✓ | Denied ✓ | Leaks | Over-blocks |",
-        "|---|---|---|---|---|---|---|---|---|",
-    ]
-    for row in s["access_matrix"]["matrix"]:
-        lines.append(
-            f"| {row['user']} | {', '.join(row['roles'])} | {row['region']} | {row['business_unit']} | "
-            f"{'yes' if row['pep_clearance'] else 'no'} | {row['allowed_ok']} | {row['denied_ok']} | "
-            f"{row['leaks']} | {row['over_blocks']} |"
-        )
-    lines += [
-        "",
-        "API latency, non-LLM endpoints (in-process):",
-        "",
-        "| Endpoint | Calls | P50 (ms) | P95 (ms) |",
-        "|---|---|---|---|",
-    ]
-    for k, v in s["api_latency_ms"].items():
-        lines.append(f"| {k} | {v['n']} | {v['p50']} | {v['p95']} |")
+        for row in s["access_matrix"]["matrix"]:
+            lines.append(
+                f"| {row['user']} | {', '.join(row['roles'])} | {row['region']} | {row['business_unit']} | "
+                f"{'yes' if row['pep_clearance'] else 'no'} | {row['allowed_ok']} | {row['denied_ok']} | "
+                f"{row['leaks']} | {row['over_blocks']} |"
+            )
+        lines += [
+            "",
+            "API latency, non-LLM endpoints (in-process):",
+            "",
+            "| Endpoint | Calls | P50 (ms) | P95 (ms) |",
+            "|---|---|---|---|",
+        ]
+        for k, v in s["api_latency_ms"].items():
+            lines.append(f"| {k} | {v['n']} | {v['p50']} | {v['p95']} |")
     if "detection" in s:
         dd = s["detection"]
         lines += [
@@ -810,18 +831,72 @@ def to_markdown(rep: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+CASE_METRICS = {
+    "generation.correctness": "correctness",
+    "generation.correctness_all_tags": "correctness_all_tags",
+    "citations.evidence_coverage": "evidence_coverage",
+    "routing.accuracy": "routing_ok",
+    "tools.tool_accuracy": "tool_accuracy",
+    "tools.param_accuracy": "param_accuracy",
+    "execution.task_completion": "complete",
+}
+
+
+def failing_case_ids(report: dict[str, Any]) -> list[str]:
+    """Golden cases that missed any per-case target in a previous live report."""
+    return [
+        c["case_id"]
+        for c in report.get("sections", {}).get("cases", [])
+        if c["correctness"] < 1
+        or c["evidence_coverage"] < 1
+        or not c["complete"]
+        or not c["routing_ok"]
+        or c["tool_accuracy"] < 1
+        or c["param_accuracy"] < 1
+    ]
+
+
+def project(baseline: dict[str, Any], partial: dict[str, Any]) -> dict[str, Any]:
+    """Per-case metrics over the baseline's cases, with the partial run's cases swapped in.
+
+    An estimate of what a full run would show if the other cases behaved as last time."""
+    cases = {c["case_id"]: c for c in baseline.get("sections", {}).get("cases", [])}
+    new = partial.get("sections", {}).get("cases", [])
+    cases.update({c["case_id"]: c for c in new})
+    rows = list(cases.values())
+    out: dict[str, Any] = {"cases": len(rows), "replaced": len(new), "metrics": {}}
+    for metric, key in CASE_METRICS.items():
+        if rows:
+            v = round(sum(float(r[key]) for r in rows) / len(rows), 3)
+            t = next(t for t in THRESHOLDS if t.metric == metric)
+            out["metrics"][metric] = {"value": v, "target": f"{t.op} {t.target}", "ok": _passes(t, v)}
+    return out
+
+
 def write(rep: dict[str, Any], out_dir: Path) -> tuple[Path, Path]:
+    """Full runs also update eval_<mode>_latest; partial runs (a subset of cases, or --quick) are
+    written as eval_<mode>_partial_* so the last full run stays the baseline."""
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
-    j = out_dir / f"eval_{rep['run']['mode']}_{stamp}.json"
-    m = out_dir / f"eval_{rep['run']['mode']}_{stamp}.md"
+    kind = f"{rep['run']['mode']}_partial" if rep["run"].get("partial") else rep["run"]["mode"]
+    j = out_dir / f"eval_{kind}_{stamp}.json"
+    m = out_dir / f"eval_{kind}_{stamp}.md"
     j.write_text(json.dumps(rep, indent=2, default=str), encoding="utf-8")
     m.write_text(to_markdown(rep), encoding="utf-8")
     for suffix, src in (("json", j), ("md", m)):
-        (out_dir / f"eval_{rep['run']['mode']}_latest.{suffix}").write_text(
+        (out_dir / f"eval_{kind}_latest.{suffix}").write_text(
             src.read_text(encoding="utf-8"), encoding="utf-8"
         )
     return j, m
 
 
-__all__ = ["THRESHOLDS", "judge_case", "run", "score_case", "to_markdown", "write"]
+__all__ = [
+    "THRESHOLDS",
+    "failing_case_ids",
+    "judge_case",
+    "project",
+    "run",
+    "score_case",
+    "to_markdown",
+    "write",
+]
