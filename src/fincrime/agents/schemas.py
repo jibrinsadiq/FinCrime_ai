@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from fincrime.auth.tokens import Principal
@@ -42,11 +42,25 @@ class EvidenceRef(BaseModel):
     note: str = Field(default="", max_length=300, description="Why this item matters")
 
 
+MAX_SUMMARY_CHARS = 2500
+MAX_EVIDENCE_ITEMS = 40
+SHORTENED = " [summary shortened by the system]"
+
+
+def shorten(text: str, limit: int = MAX_SUMMARY_CHARS) -> str:
+    """Cut at the last sentence end that fits, and say so."""
+    if len(text) <= limit:
+        return text
+    room = limit - len(SHORTENED)
+    cut = text[:room]
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    return (cut[: end + 1] if end > room // 2 else cut.rstrip()) + SHORTENED
+
+
 class SpecialistSubmission(BaseModel):
     summary: str = Field(
-        max_length=2500,
         description=(
-            "Plain-English findings, citing ids in [brackets]. At most 2,500 characters: keep it to "
+            "Plain-English findings, citing ids in [brackets]. At most 1,500 characters: keep it to "
             "the key points and put per-item detail in the evidence notes."
         ),
     )
@@ -55,8 +69,21 @@ class SpecialistSubmission(BaseModel):
         description="Typologies supported by evidence; empty if activity looks legitimate",
     )
     risk_signals: list[str] = Field(default_factory=list, max_length=10)
-    evidence: list[EvidenceRef] = Field(min_length=1, max_length=40)
+    evidence: list[EvidenceRef] = Field(min_length=1, description="At most 40 items")
     confidence: float = Field(ge=0, le=1)
+
+    # Day 7 eval (D22): an over-long summary or evidence list used to fail the whole case after the
+    # repair retries (2 dead letters in the 4th live run). Both are now trimmed instead; everything
+    # kept is still validated.
+    @field_validator("summary", mode="after")
+    @classmethod
+    def _trim_summary(cls, v: str) -> str:
+        return shorten(v)
+
+    @field_validator("evidence", mode="before")
+    @classmethod
+    def _trim_evidence(cls, v: object) -> object:
+        return v[:MAX_EVIDENCE_ITEMS] if isinstance(v, list) else v
 
 
 class Narrative(BaseModel):
@@ -145,7 +172,10 @@ def validate(
     refs += [m for t in texts for m in REF_RE.findall(t)]
     for ref in dict.fromkeys(refs):
         if not REF_RE.fullmatch(ref):
-            errors.append(f"'{ref}' is not a valid id format")
+            errors.append(
+                f"'{ref}' is not a valid id: use only TXN-0000123, CPT-000123, CUS-000123, ACC-000123, "
+                "WL-00123 or DOC-00012#section ids exactly as they appeared in tool results"
+            )
         elif not _exists(db, p, ref):
             errors.append(f"{ref} does not exist or is not accessible")
         elif scope is not None and not _in_scope(db, ref, scope):

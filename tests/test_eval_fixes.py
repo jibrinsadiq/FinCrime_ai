@@ -117,3 +117,23 @@ def test_other_leg_of_an_internal_transfer_is_linked(db):
     assert leg.account_id == other_acct and leg.direction == "in" and leg.amount_usd == t.amount_usd
     # Not linked when the other account is outside the case
     assert not [e for e in with_linked_evidence(db, ev, {t.account_id}) if e.kind == "transaction"][1:]
+
+
+def test_long_summary_and_evidence_are_trimmed_not_rejected():
+    from fincrime.agents.schemas import MAX_EVIDENCE_ITEMS, MAX_SUMMARY_CHARS
+
+    long = "The mule accounts forwarded funds to the collector. " * 100
+    ev = [{"ref": f"TXN-{i:07d}", "kind": "transaction"} for i in range(1, 60)]
+    sub = _comp(summary=long, evidence=ev)
+    assert len(sub.summary) <= MAX_SUMMARY_CHARS and sub.summary.endswith("by the system]")
+    assert ". [summary" in sub.summary  # cut at a sentence end
+    assert len(sub.evidence) == MAX_EVIDENCE_ITEMS and sub.evidence[0].ref == "TXN-0000001"
+    assert _comp(summary="short").summary == "short"
+
+
+def test_invalid_id_error_lists_valid_forms(db, users):
+    from fincrime.agents.schemas import SpecialistSubmission, validate
+
+    sub = SpecialistSubmission(summary="s", evidence=[{"ref": "KYC-002075", "kind": "kyc"}], confidence=0.5)
+    errs = validate(db, principal(users["USR-004"]), sub, "KYC-002075")
+    assert errs and "not a valid id" in errs[0] and "CUS-000123" in errs[0]

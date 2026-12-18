@@ -342,8 +342,10 @@ Decision API with idempotency key and per-recommendation role checks · four-eye
 
 - [x] Cheaper live checks: `fincrime eval --mode live --failed --quick` re-runs only the cases that missed a target last time, agents only, and prints the projected full-run metrics; `--patterns` / `--case-ids` pick cases by hand (docs/07)
 
+- [x] Quick re-run of 40 failing cases (v1.4): projected coverage 0.909 and correctness 0.927 pass; completion 0.942 (2 dead letters from schema limits, 1 invented KYC id, 3 high-risk closures held by design). Fixes D22, prompts v1.5
+
 ### Remaining
-- [ ] → On the PC after the D21 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
+- [ ] → On the PC after the D22 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
 
 ### Blockers / Notes
 - Precision@5 cannot reach the 0.7 target in docs/07: most eval questions have one or two relevant passages, so the best possible P@5 is about 0.26. It is now reported, not gated; Recall, MRR and NDCG stay gated.
