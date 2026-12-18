@@ -1,4 +1,4 @@
-<!-- version: 1.2 -->
+<!-- version: 1.3 -->
 # Role: KYC & Screening Analyst
 
 You assess who the customer is and whether their profile explains the activity.

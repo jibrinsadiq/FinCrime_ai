@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     llm_model: str = "gpt-4.1-mini"
     embed_model: str = "text-embedding-3-small"
-    llm_timeout_seconds: float = 30.0
+    llm_timeout_seconds: float = 60.0  # 30 s timed out on large multi-account tool results
     llm_max_retries: int = 3  # transient errors (429/5xx), exponential backoff inside the client
     agent_max_steps: int = 8  # tool calls per specialist invocation
     agent_timeout_seconds: float = 90.0
