@@ -344,8 +344,11 @@ Decision API with idempotency key and per-recommendation role checks · four-eye
 
 - [x] Quick re-run of 40 failing cases (v1.4): projected coverage 0.909 and correctness 0.927 pass; completion 0.942 (2 dead letters from schema limits, 1 invented KYC id, 3 high-risk closures held by design). Fixes D22, prompts v1.5
 
+- [x] Quick re-run of the same 40 cases, 2026-12-18 18:46: no dead letters; projected over all 103 cases every gate passes (correctness 0.937, all-tags 0.893, evidence coverage 0.903, routing 1.0, tools 0.961 / params 0.951, completion 0.971); $0.040 per case
+- [x] Day 7 closed 2026-12-18 on the projected result (Jibrin's call)
+
 ### Remaining
-- [ ] → On the PC after the D22 PR: `git pull; uv sync; uv run fincrime eval --mode live --publish` again and compare
+- [ ] → Optional, when convenient: one full live run to confirm the projection (`uv run fincrime eval --mode live --publish`, about 2 h, ~$3-4). Coverage 0.903 is close to the 0.9 target.
 
 ### Blockers / Notes
 - Precision@5 cannot reach the 0.7 target in docs/07: most eval questions have one or two relevant passages, so the best possible P@5 is about 0.26. It is now reported, not gated; Recall, MRR and NDCG stay gated.
