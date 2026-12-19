@@ -9,3 +9,6 @@
 __pycache__/
 data/generated/
 ~$*.xlsx
+
+# deck generator (tools/deck)
+node_modules/

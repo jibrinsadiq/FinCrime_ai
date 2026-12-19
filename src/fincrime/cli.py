@@ -15,7 +15,7 @@ uv run fincrime search "query" [--user USR-001] [--types policy,regulation] [--m
 uv run fincrime eval-retrieval [--k 5]                       Day 5: retrieval metrics + ACL leak check
 uv run fincrime train-risk [--quick] [--no-card]             Day 6: train the XGBoost risk model + model card
 uv run fincrime risk CASE-00001 [--user USR-004]             Day 6: risk score with SHAP explanation
-uv run fincrime report CASE-00001 [--format md,pdf] [--out reports/]   Day 6: SAR-style case report
+uv run fincrime report CASE-00001 [--format md,pdf,nca] [--out reports/]   Day 6 SAR report (+ S.5 UK)
 uv run fincrime eval [--mode mock|live] [--publish]          Day 7: evaluation harness with thresholds
 """
 
@@ -127,7 +127,11 @@ def main(argv: list[str] | None = None) -> int:
     rp = sub.add_parser("report", help="export the SAR-style report of a case (Day 6)")
     rp.add_argument("case_id")
     rp.add_argument("--user", default="USR-004")
-    rp.add_argument("--format", default="md,pdf", help="comma-separated: md, pdf, json")
+    rp.add_argument(
+        "--format", default="md,pdf", help="comma-separated: md, pdf, json, nca (UK NCA SAR fields, S.5)"
+    )
+    rp.add_argument("--daml", action="store_true", help="with nca: request a defence (XXS99XX)")
+    rp.add_argument("--prohibited-act", default="", help="with --daml: the act a defence is sought for")
     rp.add_argument("--out", default=None, help="folder (default: <data dir>/reports)")
     args = ap.parse_args(argv)
 
@@ -298,7 +302,13 @@ def _risk(args: argparse.Namespace) -> int:
 
         rep = build_report(db, p, case)
         out_dir = Path(args.out) if args.out else settings.active_data_dir() / "reports"
-        paths = write(rep, out_dir, tuple(args.format.split(",")))
+        formats = tuple(args.format.split(","))
+        paths = write(rep, out_dir, formats)
+        if "nca" in formats:
+            from fincrime.reports import nca
+
+            sar = nca.build_nca_sar(db, p, rep, daml=args.daml, prohibited_act=args.prohibited_act)
+            paths += nca.write(sar, out_dir)
         record(
             db,
             actor_type="user",

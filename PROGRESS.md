@@ -10,7 +10,7 @@ Update this file at the end of every working day: tick what was achieved, move a
 Generated from `CHECKLIST.md`. Tick boxes there, then run `python tools/status.py --write` to refresh this block (or use `tools/status_template.xlsx`).
 
 <!-- STATUS:START -->
-_Last generated: 2026-12-18 by `tools/status.py`_
+_Last generated: 2026-12-19 by `tools/status.py`_
 
 ```
 OVERALL PROJECT STATUS ..................... 105/105 (100%)
@@ -23,7 +23,7 @@ OVERALL PROJECT STATUS ..................... 105/105 (100%)
   Day 6  XGBoost Risk + Reports ............  9/9  ✅
   Day 7  Governance, Eval, Approval ........ 11/11  ✅
   Day 8  UI, Docker, CI/CD ................. 17/17  ✅
-  Stretch ..................................  0/6
+  Stretch ..................................  2/6  ⏳
 
 DAY 8: UI, DOCKER, CI/CD ................... 17/17 (100%)
   Streamlit UI ............................. 5/5  ✅
@@ -64,6 +64,8 @@ DAY 8: UI, DOCKER, CI/CD ................... 17/17 (100%)
     Dockerfile · docker-compose.yml  Day 8 images (api, ui) and local stack (+ Langfuse profile)
     .github/workflows/ci.yml         Day 8 CI/CD: lint, types, tests, secret scan, eval gate, image scan and push
     docs/16_demo_script.md · docs/17_final_results.md Day 8 demo script and results vs success criteria
+    src/fincrime/reports/nca.py      Stretch S.5 UK NCA SAR mapping (glossary codes, DAML)
+    docs/FinCrime_AI_final_deck.pptx · tools/deck/ Stretch S.6 final PowerPoint deck and its generator
 ```
 <!-- STATUS:END -->
 
@@ -383,3 +385,26 @@ Streamlit talks only to the API with the user's token · dev-only token endpoint
 - The Qdrant and Langfuse containers were not pulled here (Docker Hub rate limit in the build environment), so the Qdrant server path and the Langfuse profile are still untested; the stack ran with embedded Qdrant.
 - Refreshing the browser signs you out (the token lives only in the Streamlit session, by design).
 - The API image is large (2.4 GB) because XGBoost ships its GPU (NCCL) libraries; a CPU-only build could shrink it later.
+
+---
+## Stretch goals
+**Date:** 2026-12-19
+
+### Goal
+The six stretch goals after the 8-day plan. Jibrin's priority: a final PowerPoint covering the whole project; Azure and Entra pieces as deploy-ready templates and guides (no deployment, no subscription needed).
+
+### Decisions (D24)
+S.5 UK NCA SAR format (matches the UK-flavoured data) · S.6 deck generated with native, editable shapes · S.3 + S.2 Bicep + Azure Container Apps kit, not deployed · S.1 `AUTH_MODE=entra` + MSAL with a registration guide · S.4 Neo4j behind the graph interface.
+
+### Achieved
+- [x] S.5 UK NCA SAR mapping (`src/fincrime/reports/nca.py`): report mapped to SAR Portal fields (reporter, main and associated subjects, transactions with GBP amounts, reason for suspicion starting with UKFIU glossary codes); codes suggested from typologies, screening hits and PEP status (XXSNEXX, XXD7XX/XXD8XX); DAML request on demand (XXS99XX + prohibited act); masking and access rules carried over from the report. `uv run fincrime report CASE-00001 --format nca [--daml --prohibited-act "..."]`, `GET /cases/{id}/report?format=nca-json|nca-md`. 4 new tests
+- [x] S.6 Final deck `docs/FinCrime_AI_final_deck.pptx` (21 slides): business case, ROI, success criteria, paradigm, editable architecture / agent flow / RAG / Azure diagrams, risk model, controls, 8-day timeline, evaluation journey chart, final results, deployment, stretch goals, next steps; speaker notes on every slide. Rebuild: `cd tools/deck && npm install && node build_deck.js`
+
+### Remaining
+- [ ] S.3 + S.2 Bicep IaC and Azure Container Apps deploy kit
+- [ ] S.1 Entra ID + MSAL login and guide
+- [ ] S.4 Neo4j graph backend
+
+### Blockers / Notes
+- Glossary codes from the UKFIU booklet of June 2022 (v2), the latest public list found; check against the current NCA booklet before filing.
+
