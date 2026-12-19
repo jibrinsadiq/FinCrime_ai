@@ -482,10 +482,15 @@ def get_case_report(
     case_id: str,
     p: User,
     db: DB,
-    format: Annotated[str, Query(pattern="^(json|md|pdf)$")] = "json",  # noqa: A002
+    format: Annotated[str, Query(pattern="^(json|md|pdf|nca-json|nca-md)$")] = "json",  # noqa: A002
+    daml: bool = False,
+    prohibited_act: Annotated[str, Query(max_length=500)] = "",
 ) -> Response | dict:
     """SAR-style case report (Day 6): 5W+H narrative, risk score with SHAP factors, evidence table and
-    citations. Customer names are masked for users without PII access. Internal use only (tipping-off)."""
+    citations. Customer names are masked for users without PII access. Internal use only (tipping-off).
+    `nca-json` / `nca-md` map it onto the UK NCA SAR Portal fields with glossary codes (stretch S.5);
+    `daml=true` adds a defence request (XXS99XX) for `prohibited_act`."""
+    from fincrime.reports import nca
     from fincrime.reports.render import to_markdown, to_pdf
     from fincrime.reports.sar import build_report
 
@@ -500,10 +505,15 @@ def get_case_report(
         p,
         "export_report",
         "success",
-        {"case_id": case_id, "format": format, "report_id": rep.report_id},
+        {"case_id": case_id, "format": format, "report_id": rep.report_id, "daml": daml},
         case_id=case_id,
     )
     headers = {"Cache-Control": "no-store", "X-Report-Id": rep.report_id}
+    if format.startswith("nca-"):
+        sar = nca.build_nca_sar(db, p, rep, daml=daml, prohibited_act=prohibited_act)
+        if format == "nca-md":
+            return Response(nca.to_markdown(sar), media_type="text/markdown; charset=utf-8", headers=headers)
+        return sar.model_dump(mode="json")
     if format == "md":
         return Response(to_markdown(rep), media_type="text/markdown; charset=utf-8", headers=headers)
     if format == "pdf":
