@@ -26,7 +26,7 @@ and the Day 8 checks of the UI and containers.
    `docker compose --profile observability up -d`.
 4. **mypy**: the code base starts with 94 known type errors; CI blocks new ones (ratchet). Lower the
    baseline as they are fixed.
-5. Stretch goals: UK NCA SAR format (S.5) and the final deck (S.6) built 2026-12-19; Entra ID, Azure Container Apps, IaC and Neo4j in progress.
+5. Stretch goals (2026-12-19): all six done. UK NCA SAR format (S.5), final deck (S.6), real Entra ID sign-in (S.1) and Neo4j graph store (S.4) are built and tested; the Azure kit (S.2, S.3) is ready but not deployed (docs/18, docs/19).
 
 ## Caveats
 - Synthetic data with cleanly planted patterns: the numbers show the pipeline works, not real-world

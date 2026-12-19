@@ -4,12 +4,16 @@ Nodes: customers (CUS-), accounts (ACC-) and external counterparties (CPT-). Int
 are mapped to the account they represent, so transfers between our own customers join up.
 Edges: OWNS (customer -> account), money edges (sender -> receiver, aggregated amount and count) and
 relationship edges (director_of, ubo_of, shares_address, shares_device).
+
+Stretch S.4: the neighbourhood can be read from Neo4j instead of SQL (GRAPH_BACKEND=neo4j, loaded with
+`fincrime neo4j-load`); it is assembled into the same NetworkX graph, so every analysis gives the same answer.
 """
 
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Protocol
 
 import networkx as nx
 from sqlalchemy import func, or_, select
@@ -23,38 +27,69 @@ from fincrime.services.screening import screen
 OFFSHORE = {"VG", "KY", "SC", "PA"}
 
 
-def build(db: Session, customer_id: str, hops: int = 2) -> nx.MultiDiGraph:
-    g = nx.MultiDiGraph()
-    seen_customers: set[str] = set()
-    frontier = {customer_id}
-    cpt_cache: dict[str, Counterparty] = {}
-    for _ in range(hops):
-        new: set[str] = set()
-        for cid in frontier - seen_customers:
-            seen_customers.add(cid)
-            c = db.get(Customer, cid)
-            if c is None:
-                continue
-            g.add_node(cid, kind="customer", is_pep=c.is_pep, customer_type=c.customer_type)
+@dataclass
+class Flow:
+    """Money between one of our accounts and a counterparty, aggregated per direction."""
+
+    account_id: str
+    counterparty_id: str
+    direction: str  # in | out
+    total_usd: float
+    count: int
+    sample_txn: str
+    cpt_name: str
+    cpt_country: str
+    cpt_internal: bool
+    linked_account_id: str | None  # internal counterparties stand for one of our accounts
+    linked_owner: str | None  # that account's customer
+
+
+@dataclass
+class Neighbourhood:
+    is_pep: bool
+    customer_type: str
+    relationships: list[tuple[str, str, str]]  # (from customer, to customer, type)
+    accounts: list[str]
+    flows: list[Flow]
+
+
+class GraphSource(Protocol):
+    """Where the graph is read from: SQL (NetworkX backend, D7) or Neo4j (stretch S.4)."""
+
+    def customer(self, customer_id: str) -> tuple[bool, str] | None: ...  # (is_pep, customer_type)
+
+    def neighbourhood(self, customer_id: str) -> Neighbourhood | None: ...
+
+
+class SqlSource:
+    def __init__(self, db: Session) -> None:
+        self.db = db
+        self._cpts: dict[str, Counterparty] = {}
+
+    def customer(self, customer_id: str) -> tuple[bool, str] | None:
+        c = self.db.get(Customer, customer_id)
+        return None if c is None else (c.is_pep, c.customer_type)
+
+    def neighbourhood(self, customer_id: str) -> Neighbourhood | None:
+        db = self.db
+        c = db.get(Customer, customer_id)
+        if c is None:
+            return None
+        rels = [
+            (r.from_customer_id, r.to_customer_id, r.relationship_type)
             for r in db.scalars(
                 select(CustomerRelationship).where(
                     or_(
-                        CustomerRelationship.from_customer_id == cid,
-                        CustomerRelationship.to_customer_id == cid,
+                        CustomerRelationship.from_customer_id == customer_id,
+                        CustomerRelationship.to_customer_id == customer_id,
                     )
                 )
-            ):
-                g.add_edge(
-                    r.from_customer_id, r.to_customer_id, key=r.relationship_type, kind=r.relationship_type
-                )
-                new |= {r.from_customer_id, r.to_customer_id}
-            accts = db.scalars(select(Account).where(Account.customer_id == cid)).all()
-            for a in accts:
-                g.add_node(a.account_id, kind="account", customer_id=cid)
-                g.add_edge(cid, a.account_id, key="owns", kind="owns")
-            if not accts:
-                continue
-            flows = db.execute(
+            )
+        ]
+        accts = [a.account_id for a in db.scalars(select(Account).where(Account.customer_id == customer_id))]
+        flows: list[Flow] = []
+        if accts:
+            rows = db.execute(
                 select(
                     Transaction.account_id,
                     Transaction.counterparty_id,
@@ -63,41 +98,101 @@ def build(db: Session, customer_id: str, hops: int = 2) -> nx.MultiDiGraph:
                     func.count(),
                     func.min(Transaction.txn_id),
                 )
-                .where(Transaction.account_id.in_([a.account_id for a in accts]))
+                .where(Transaction.account_id.in_(accts))
                 .group_by(Transaction.account_id, Transaction.counterparty_id, Transaction.direction)
+                .order_by(Transaction.account_id, Transaction.counterparty_id, Transaction.direction)
             ).all()
-            for acc_id, cpt_id, direction, total, n, sample in flows:
-                cpt = cpt_cache.get(cpt_id) or db.get(Counterparty, cpt_id)
-                cpt_cache[cpt_id] = cpt
-                if cpt.is_internal and cpt.linked_account_id:
-                    other = cpt.linked_account_id
-                    owner = db.get(Account, other).customer_id
-                    g.add_node(other, kind="account", customer_id=owner)
-                    g.add_edge(owner, other, key="owns", kind="owns")
-                    new.add(owner)
+            for acc_id, cpt_id, direction, total, n, sample in rows:
+                cpt = self._cpts.get(cpt_id) or db.get(Counterparty, cpt_id)
+                self._cpts[cpt_id] = cpt
+                linked = cpt.linked_account_id if cpt.is_internal else None
+                owner = db.get(Account, linked).customer_id if linked else None
+                flows.append(
+                    Flow(
+                        acc_id,
+                        cpt_id,
+                        direction,
+                        total,
+                        n,
+                        sample,
+                        cpt.name,
+                        cpt.country,
+                        cpt.is_internal,
+                        linked,
+                        owner,
+                    )
+                )
+        return Neighbourhood(c.is_pep, c.customer_type, rels, accts, flows)
+
+
+def source(db: Session) -> GraphSource:
+    if get_settings().graph_backend == "neo4j":
+        from fincrime.services.graph_store import Neo4jSource
+
+        return Neo4jSource()
+    return SqlSource(db)
+
+
+def build(db: Session, customer_id: str, hops: int = 2, src: GraphSource | None = None) -> nx.MultiDiGraph:
+    """The customer's neighbourhood as a NetworkX graph, read from SQL or Neo4j (GRAPH_BACKEND)."""
+    src = src or source(db)
+    g = nx.MultiDiGraph()
+    seen_customers: set[str] = set()
+    frontier = {customer_id}
+    for _ in range(hops):
+        new: set[str] = set()
+        for cid in frontier - seen_customers:
+            seen_customers.add(cid)
+            nb = src.neighbourhood(cid)
+            if nb is None:
+                continue
+            g.add_node(cid, kind="customer", is_pep=nb.is_pep, customer_type=nb.customer_type)
+            for a, b, rtype in nb.relationships:
+                g.add_edge(a, b, key=rtype, kind=rtype)
+                new |= {a, b}
+            for acc in nb.accounts:
+                g.add_node(acc, kind="account", customer_id=cid)
+                g.add_edge(cid, acc, key="owns", kind="owns")
+            for f in nb.flows:
+                if f.cpt_internal and f.linked_account_id:
+                    other = f.linked_account_id
+                    g.add_node(other, kind="account", customer_id=f.linked_owner)
+                    g.add_edge(f.linked_owner, other, key="owns", kind="owns")
+                    new.add(f.linked_owner)  # type: ignore[arg-type]
                 else:
-                    other = cpt_id
-                    g.add_node(other, kind="counterparty", name=cpt.name, country=cpt.country)
-                src, dst = (acc_id, other) if direction == "out" else (other, acc_id)
-                if g.has_edge(src, dst, key="money"):
-                    e = g.edges[src, dst, "money"]
-                    e["amount_usd"] = max(e["amount_usd"], round(total, 2))
+                    other = f.counterparty_id
+                    g.add_node(other, kind="counterparty", name=f.cpt_name, country=f.cpt_country)
+                src_n, dst = (f.account_id, other) if f.direction == "out" else (other, f.account_id)
+                amount = round(f.total_usd, 2)
+                if g.has_edge(src_n, dst, key="money"):
+                    # Both legs of an internal transfer give the same edge: keep the larger side, whatever
+                    # the order the customers were visited in (so both backends agree exactly).
+                    e = g.edges[src_n, dst, "money"]
+                    if (amount, -f.count, f.sample_txn) > (e["amount_usd"], -e["count"], e["sample_txn"]):
+                        e.update(amount_usd=amount, count=f.count, sample_txn=f.sample_txn)
                 else:
                     g.add_edge(
-                        src,
+                        src_n,
                         dst,
                         key="money",
                         kind="money",
-                        amount_usd=round(total, 2),
-                        count=n,
-                        sample_txn=sample,
+                        amount_usd=amount,
+                        count=f.count,
+                        sample_txn=f.sample_txn,
                     )
         frontier = new
     for cid in frontier - seen_customers:  # outer ring: label only
-        c = db.get(Customer, cid)
+        c = src.customer(cid)
         if c is not None:
-            g.add_node(cid, kind="customer", is_pep=c.is_pep, customer_type=c.customer_type)
+            g.add_node(cid, kind="customer", is_pep=c[0], customer_type=c[1])
     return g
+
+
+def signature(g: nx.MultiDiGraph) -> tuple[frozenset[Any], frozenset[Any]]:
+    """Order-independent fingerprint of a graph (nodes and edges with their data), to compare backends."""
+    nodes = frozenset((n, tuple(sorted(d.items()))) for n, d in g.nodes(data=True))
+    edges = frozenset((u, v, k, tuple(sorted(d.items()))) for u, v, k, d in g.edges(keys=True, data=True))
+    return nodes, edges
 
 
 def money_graph(g: nx.MultiDiGraph) -> nx.DiGraph:

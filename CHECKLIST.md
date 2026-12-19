@@ -210,10 +210,14 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 ## Stretch
 
 ### Stretch goals
-- [ ] S.1 Real Entra ID app registration + MSAL login
-- [ ] S.2 Deploy to Azure Container Apps
-- [ ] S.3 Bicep/Terraform IaC for Key Vault, VNet, private endpoints
-- [ ] S.4 Neo4j graph store
+- [x] S.1 Real Entra ID app registration + MSAL login
+  > note: AUTH_MODE=entra (tenant JWKS, app roles, ABAC from the users table) + MSAL sign-in in the UI; guide docs/19; tested with a simulated tenant
+- [x] S.2 Deploy to Azure Container Apps
+  > note: ready-to-run kit (infra/deploy.sh / deploy.ps1, manual GitHub workflow); not deployed, by choice (docs/18)
+- [x] S.3 Bicep/Terraform IaC for Key Vault, VNet, private endpoints
+  > note: Bicep in infra/ (VNet, private endpoints + DNS, Key Vault, ACR, Files, managed identity); compiles with Bicep 0.50
+- [x] S.4 Neo4j graph store
+  > note: GRAPH_BACKEND=neo4j + `fincrime neo4j-load`; identical graphs to SQL on 179 full-dataset subjects; compose profile neo4j
 - [x] S.5 Map report to a jurisdiction SAR/STR format
   > note: UK NCA SAR Portal fields + UKFIU glossary codes + DAML (`fincrime report --format nca`, `?format=nca-json|nca-md`)
 - [x] S.6 Architecture diagrams in PowerPoint
@@ -257,3 +261,6 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | docs/16_demo_script.md · docs/17_final_results.md | Day 8 demo script and results vs success criteria |
 | src/fincrime/reports/nca.py | Stretch S.5 UK NCA SAR mapping (glossary codes, DAML) |
 | docs/FinCrime_AI_final_deck.pptx · tools/deck/ | Stretch S.6 final PowerPoint deck and its generator |
+| infra/ · .github/workflows/deploy-azure.yml · docs/18_azure_deployment.md | Stretch S.2/S.3 Azure kit: Bicep, deploy scripts, manual deploy workflow, guide |
+| src/fincrime/ui/entra.py · docs/19_entra_id_setup.md | Stretch S.1 Entra ID sign-in (MSAL) and setup guide |
+| src/fincrime/services/graph_store.py | Stretch S.4 Neo4j graph store (load + read) |

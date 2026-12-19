@@ -1,0 +1,3 @@
+# Built-in Azure role definition id (Key Vault Secrets User), public and identical in every tenant.
+# Flagged in the commit before the line was marked `gitleaks:allow`.
+a1efc78650a1e68b4cbce9777f8fe04bc695119e:infra/modules/platform.bicep:generic-api-key:22

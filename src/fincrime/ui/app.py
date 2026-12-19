@@ -1,7 +1,8 @@
 """FinCrime AI analyst workbench (Streamlit, Day 8).
 
-Pages: sign in (mock Entra user picker), case queue, case detail (findings, risk + SHAP, network graph,
-cited report, decision, rating), audit trail and metrics/cost dashboard.
+Pages: sign in (mock Entra user picker, or Microsoft Entra ID with MSAL when AUTH_MODE=entra), case queue,
+case detail (findings, risk + SHAP, network graph, cited report, decision, rating),
+audit trail and metrics/cost dashboard.
 
 Run:  uv run fincrime ui        (the API must be running: uv run fincrime serve)
 """
@@ -83,7 +84,35 @@ def _when(ts: Any) -> str:
 
 
 # ----------------------------------------------------------------------------- 8.1 sign in
+def entra_login_page() -> None:
+    """Stretch S.1: sign in with Microsoft Entra ID (MSAL auth-code flow)."""
+    from fincrime.ui import entra
+
+    st.title("FinCrime AI")
+    missing = entra.configured()
+    if missing:
+        st.error("Entra sign-in is not configured. Set: " + ", ".join(missing) + " (see docs/19).")
+        return
+    q = {k: st.query_params[k] for k in st.query_params}
+    if "state" in q:
+        st.query_params.clear()
+        try:
+            token = entra.finish(q)
+            st.session_state["token"] = token
+            st.session_state["me"] = Api(token).get("/me")
+            st.rerun()
+        except (ValueError, ApiError) as e:
+            st.error(f"Sign-in failed: {getattr(e, 'detail', e)}")
+    st.caption("Sign in with your organisation account. Your roles come from Entra ID app roles.")
+    st.link_button("Sign in with Microsoft", entra.start(), type="primary")
+
+
 def login_page() -> None:
+    from fincrime.config import get_settings
+
+    if get_settings().auth_mode == "entra":
+        entra_login_page()
+        return
     st.title("FinCrime AI")
     st.caption(
         "Local sign-in: pick a mock Entra ID user. The API signs an Entra-shaped token for them; "
