@@ -72,13 +72,42 @@ def get_principal(creds: Annotated[HTTPAuthorizationCredentials | None, Depends(
             status.HTTP_401_UNAUTHORIZED, "missing bearer token", headers={"WWW-Authenticate": "Bearer"}
         )
     try:
-        return validate_token(creds.credentials)
+        p = validate_token(creds.credentials)
+        if get_settings().auth_mode == "entra":
+            p = _with_directory_attributes(p)
+        return p
     except TokenError as e:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             f"invalid token: {e}",
             headers={"WWW-Authenticate": 'Bearer error="invalid_token"'},
         ) from e
+
+
+def _with_directory_attributes(p: Principal) -> Principal:
+    """Entra mode (S.1): roles come from the token's app roles; region, business unit, PII access and PEP
+    clearance come from our users table (the entitlement store), matched on the Entra object id, then on
+    the e-mail. A user who is not in the table keeps the deny-all defaults. Unknown role names are dropped."""
+    import dataclasses
+
+    from fincrime.db.models import User as UserRow
+
+    for db in session_scope(get_settings().db_url()):
+        row = db.get(UserRow, p.user_id)
+        if row is None and p.email:
+            row = db.scalars(select(UserRow).where(func.lower(UserRow.email) == p.email.lower())).first()
+        roles = tuple(r for r in p.roles if r in policy.ROLE_PERMISSIONS)
+        if row is None:
+            return dataclasses.replace(p, roles=roles)
+        return dataclasses.replace(
+            p,
+            roles=roles,
+            region=row.region,
+            business_unit=row.business_unit,
+            pii_access=row.pii_access,
+            pep_clearance=row.pep_clearance,
+        )
+    return p
 
 
 User = Annotated[Principal, Depends(get_principal)]

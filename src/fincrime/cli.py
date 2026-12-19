@@ -17,6 +17,9 @@ uv run fincrime train-risk [--quick] [--no-card]             Day 6: train the XG
 uv run fincrime risk CASE-00001 [--user USR-004]             Day 6: risk score with SHAP explanation
 uv run fincrime report CASE-00001 [--format md,pdf,nca] [--out reports/]   Day 6 SAR report (+ S.5 UK)
 uv run fincrime eval [--mode mock|live] [--publish]          Day 7: evaluation harness with thresholds
+uv run fincrime entra-user --oid <guid> --email a@b.com --name "A B" --region all --business-unit all [--pii]
+                                                             S.1: ABAC attributes for a real Entra user
+uv run fincrime neo4j-load [--verify 25]                     S.4: copy the graph into Neo4j and compare
 """
 
 from __future__ import annotations
@@ -65,6 +68,16 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser(
         "seed", help="first start (Day 8, Docker): generate data, train the risk model and index, if missing"
     )
+    eu = sub.add_parser("entra-user", help="add or update a real Entra ID user's ABAC attributes (S.1)")
+    eu.add_argument("--oid", required=True, help="the user's Entra object id")
+    eu.add_argument("--email", required=True)
+    eu.add_argument("--name", required=True)
+    eu.add_argument("--region", default="none", help="'all' or a region")
+    eu.add_argument("--business-unit", default="none", help="'all' or a business unit")
+    eu.add_argument("--pii", action="store_true", help="may see customer names and dates of birth")
+    eu.add_argument("--pep", action="store_true", help="PEP clearance")
+    nl = sub.add_parser("neo4j-load", help="copy the entity/money graph into Neo4j (stretch S.4)")
+    nl.add_argument("--verify", type=int, default=25, help="compare N customers' graphs with SQL (0 = skip)")
     sub.add_parser("verify-audit", help="verify the audit log hash chain")
     inv = sub.add_parser("investigate", help="run the specialist agents on a case")
     inv.add_argument("case_id")
@@ -168,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
         cmd = [sys.executable, "-m", "streamlit", "run", str(app), "--server.address", args.host]
         cmd += ["--server.port", str(args.port), "--browser.gatherUsageStats", "false"]
         return subprocess.call(cmd)
+    elif args.cmd == "neo4j-load":
+        return _neo4j_load(args.verify)
+    elif args.cmd == "entra-user":
+        return _entra_user(args)
     elif args.cmd == "verify-audit":
         from fincrime.audit.log import verify_chain
         from fincrime.db.session import session_scope
@@ -320,6 +337,59 @@ def _risk(args: argparse.Namespace) -> int:
         )
         for path in paths:
             print(path)
+    return 0
+
+
+def _neo4j_load(verify: int) -> int:
+    """Stretch S.4: load Neo4j from SQL, then check that both backends build identical graphs."""
+    import time
+
+    from fincrime.db.models import Case
+    from fincrime.db.session import session_scope
+    from fincrime.services import graph, graph_store
+
+    for db in session_scope(get_settings().db_url()):
+        t0 = time.time()
+        counts = graph_store.load(db)
+        print(
+            f"loaded into {get_settings().neo4j_uri} in {time.time() - t0:.1f} s: "
+            + ", ".join(f"{v:,} {k}" for k, v in counts.items())
+        )
+        subjects = [
+            c for case in db.scalars(select(Case).order_by(Case.case_id)) for c in case.subject_customer_ids
+        ]
+        bad = 0
+        for cid in list(dict.fromkeys(subjects))[:verify]:
+            a = graph.build(db, cid, 2, src=graph.SqlSource(db))
+            b = graph.build(db, cid, 2, src=graph_store.Neo4jSource())
+            if graph.signature(a) != graph.signature(b):
+                bad += 1
+                print(f"  MISMATCH {cid}")
+        if verify:
+            print(
+                f"verified {min(verify, len(set(subjects)))} case subjects: "
+                + ("all identical" if not bad else f"{bad} differ")
+            )
+        return 1 if bad else 0
+    return 1
+
+
+def _entra_user(args: argparse.Namespace) -> int:
+    """Stretch S.1: Entra tokens carry roles (app roles) but not our ABAC attributes; they live here."""
+    from fincrime.db.models import User
+    from fincrime.db.session import session_scope
+
+    for db in session_scope(get_settings().db_url()):
+        row = db.get(User, args.oid) or User(user_id=args.oid, roles=[])
+        row.display_name, row.email = args.name, args.email
+        row.region, row.business_unit = args.region, args.business_unit
+        row.pii_access, row.pep_clearance = args.pii, args.pep
+        db.merge(row)
+        db.commit()
+        print(
+            f"{args.oid} {args.email}: region {args.region}, business unit {args.business_unit}, "
+            f"PII {'yes' if args.pii else 'no'}, PEP {'yes' if args.pep else 'no'} (roles come from Entra)"
+        )
     return 0
 
 

@@ -23,7 +23,7 @@ OVERALL PROJECT STATUS ..................... 105/105 (100%)
   Day 6  XGBoost Risk + Reports ............  9/9  ✅
   Day 7  Governance, Eval, Approval ........ 11/11  ✅
   Day 8  UI, Docker, CI/CD ................. 17/17  ✅
-  Stretch ..................................  2/6  ⏳
+  Stretch ..................................  6/6  ✅
 
 DAY 8: UI, DOCKER, CI/CD ................... 17/17 (100%)
   Streamlit UI ............................. 5/5  ✅
@@ -66,6 +66,9 @@ DAY 8: UI, DOCKER, CI/CD ................... 17/17 (100%)
     docs/16_demo_script.md · docs/17_final_results.md Day 8 demo script and results vs success criteria
     src/fincrime/reports/nca.py      Stretch S.5 UK NCA SAR mapping (glossary codes, DAML)
     docs/FinCrime_AI_final_deck.pptx · tools/deck/ Stretch S.6 final PowerPoint deck and its generator
+    infra/ · .github/workflows/deploy-azure.yml · docs/18_azure_deployment.md Stretch S.2/S.3 Azure kit: Bicep, deploy scripts, manual deploy workflow, guide
+    src/fincrime/ui/entra.py · docs/19_entra_id_setup.md Stretch S.1 Entra ID sign-in (MSAL) and setup guide
+    src/fincrime/services/graph_store.py Stretch S.4 Neo4j graph store (load + read)
 ```
 <!-- STATUS:END -->
 
@@ -400,10 +403,14 @@ S.5 UK NCA SAR format (matches the UK-flavoured data) · S.6 deck generated with
 - [x] S.5 UK NCA SAR mapping (`src/fincrime/reports/nca.py`): report mapped to SAR Portal fields (reporter, main and associated subjects, transactions with GBP amounts, reason for suspicion starting with UKFIU glossary codes); codes suggested from typologies, screening hits and PEP status (XXSNEXX, XXD7XX/XXD8XX); DAML request on demand (XXS99XX + prohibited act); masking and access rules carried over from the report. `uv run fincrime report CASE-00001 --format nca [--daml --prohibited-act "..."]`, `GET /cases/{id}/report?format=nca-json|nca-md`. 4 new tests
 - [x] S.6 Final deck `docs/FinCrime_AI_final_deck.pptx` (21 slides): business case, ROI, success criteria, paradigm, editable architecture / agent flow / RAG / Azure diagrams, risk model, controls, 8-day timeline, evaluation journey chart, final results, deployment, stretch goals, next steps; speaker notes on every slide. Rebuild: `cd tools/deck && npm install && node build_deck.js`
 
+- [x] S.3 + S.2 Azure kit (`infra/`, docs/18): Bicep for a VNet with app and private-endpoint subnets and private DNS, Key Vault (RBAC, purge protection, public access off), Azure Files for the data volume (public access off), Container Registry (public by default, Premium + private endpoint with `PRIVATE_REGISTRY=true`), user-assigned managed identity (AcrPull, Key Vault Secrets User), Log Analytics, Container Apps environment in the VNet with the API (internal ingress), UI (public, optional IP allow-list) and the seed job; secrets as Key Vault references. One-command `infra/deploy.ps1` / `deploy.sh` (two-pass: platform, `az acr build`, apps, seed job) and a manual **Deploy to Azure** workflow with GitHub OIDC (no stored password). Templates compile with Bicep 0.50; **not deployed** (Jibrin's choice: ready for anyone who wants to). Idle cost estimate ~$25-35/month
+- [x] S.1 Entra ID (`AUTH_MODE=entra`, docs/19): API validates real v2.0 tokens against the tenant JWKS (issuer, audience = Application ID URI or client id, tenant, expiry); roles from app roles, unknown roles dropped; ABAC attributes from the users table by object id or e-mail (`fincrime entra-user`), unlisted users see nothing; dev login always off. UI signs in with MSAL (auth-code flow + PKCE, flow kept server-side 10 min). 9 tests with a simulated tenant; not yet run against a real tenant
+- [x] S.4 Neo4j (`services/graph_store.py`): `fincrime neo4j-load` copies customers, accounts, counterparties, relationships and per-account money flows (no customer names); `GRAPH_BACKEND=neo4j` reads each neighbourhood from Neo4j into the same NetworkX graph, so cycles, paths to risk, GraphRAG and the UI graph are unchanged. Checked against Neo4j 5.26 here: full dataset loads in ~6 s (2,104 customers, 83,409 flows), **179 of 179 case subjects give identical graphs**. Duplicate internal-transfer edges now keep the larger leg whatever the visit order (made both backends agree exactly). Compose profile `neo4j`
+- [x] 152 tests passing (16 new); ruff clean; mypy at the 94 baseline
+
 ### Remaining
-- [ ] S.3 + S.2 Bicep IaC and Azure Container Apps deploy kit
-- [ ] S.1 Entra ID + MSAL login and guide
-- [ ] S.4 Neo4j graph backend
+- [ ] → Optional, on the PC: try `AUTH_MODE=entra` with a real tenant (docs/19) and `docker compose --profile neo4j up -d neo4j` + `uv run fincrime neo4j-load`
+- [ ] → Optional: an Azure deploy by anyone with a subscription (docs/18)
 
 ### Blockers / Notes
 - Glossary codes from the UKFIU booklet of June 2022 (v2), the latest public list found; check against the current NCA booklet before filing.

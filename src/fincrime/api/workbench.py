@@ -38,7 +38,7 @@ class DevTokenIn(BaseModel):
 
 
 def _dev_login_on() -> None:
-    if not get_settings().auth_dev_login:
+    if not get_settings().dev_login_enabled:
         # Same answer as a missing route: the switch is off outside local development.
         raise HTTPException(404, "Not Found")
 

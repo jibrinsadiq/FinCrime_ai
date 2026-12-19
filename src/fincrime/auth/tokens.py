@@ -41,6 +41,7 @@ class Principal:
     pii_access: bool
     pep_clearance: bool
     scopes: tuple[str, ...] = ()
+    email: str = ""  # Entra preferred_username; used to find the user's ABAC attributes (S.1)
 
     @classmethod
     def from_claims(cls, c: dict[str, Any]) -> Principal:
@@ -126,6 +127,8 @@ def issue_token(
 
 def validate_token(token: str, settings: Settings | None = None) -> Principal:
     settings = settings or get_settings()
+    if settings.auth_mode == "entra":
+        return validate_entra_token(token, settings)
     _, pub = keys(settings)
     try:
         header = jwt.get_unverified_header(token)
@@ -144,3 +147,53 @@ def validate_token(token: str, settings: Settings | None = None) -> Principal:
     if claims["tid"] != settings.auth_tenant_id:
         raise TokenError("token is from another tenant")
     return Principal.from_claims(claims)
+
+
+# ----------------------------------------------------------------------------- stretch S.1: real Entra ID
+@lru_cache
+def _jwk_client(url: str) -> jwt.PyJWKClient:
+    # Caches the tenant's signing keys; a new key id (key rollover) triggers one refetch.
+    return jwt.PyJWKClient(url, cache_keys=True, lifespan=3600, timeout=10)
+
+
+def _entra_signing_key(token: str, settings: Settings) -> Any:
+    return _jwk_client(settings.entra_jwks_url).get_signing_key_from_jwt(token).key
+
+
+def validate_entra_token(token: str, settings: Settings) -> Principal:
+    """Validate a Microsoft Entra ID v2.0 access token issued to our API app registration.
+
+    Checks signature (tenant JWKS), issuer, audience (Application ID URI or client id), tenant, expiry and
+    not-before. Roles come from the app roles in the token. ABAC attributes are not in Entra tokens: the API
+    fills them from the users table (see `api.main.get_principal`); until then they deny everything.
+    """
+    audiences = [a for a in (settings.auth_audience, settings.entra_api_client_id) if a]
+    try:
+        header = jwt.get_unverified_header(token)
+        if header.get("alg") != ALGORITHM:
+            raise TokenError("unexpected signing algorithm")
+        claims = jwt.decode(
+            token,
+            _entra_signing_key(token, settings),
+            algorithms=[ALGORITHM],
+            audience=audiences,
+            issuer=settings.auth_issuer,
+            options={"require": ["exp", "nbf", "iat", "oid", "tid"]},
+        )
+    except jwt.PyJWTError as e:
+        raise TokenError(str(e)) from e
+    if claims["tid"] != settings.auth_tenant_id:
+        raise TokenError("token is from another tenant")
+    if claims.get("ver") not in (None, "2.0"):
+        raise TokenError("expected a v2.0 access token (set accessTokenAcceptedVersion to 2)")
+    return Principal(
+        user_id=claims["oid"],
+        name=claims.get("name", ""),
+        roles=tuple(claims.get("roles", [])),
+        region="none",
+        business_unit="none",
+        pii_access=False,
+        pep_clearance=False,
+        scopes=tuple(claims.get("scp", "").split()),
+        email=claims.get("preferred_username", "") or claims.get("upn", ""),
+    )

@@ -83,6 +83,25 @@ class Settings(BaseSettings):
     # Anyone who can reach the API can then act as any mock user, so turn it off for any shared deploy.
     auth_dev_login: bool = True
 
+    # Stretch S.1: real Microsoft Entra ID. With AUTH_MODE=entra the API validates tokens from the tenant's
+    # JWKS (AUTH_TENANT_ID = the tenant GUID, AUTH_AUDIENCE = the API app's Application ID URI), roles come
+    # from the token's app roles and ABAC attributes from the users table (matched on oid, then e-mail).
+    # The dev login is always off in this mode. The UI signs in with MSAL (auth-code flow).
+    auth_mode: Literal["local", "entra"] = "local"
+    entra_api_client_id: str = ""  # API app registration's client id (v2 tokens may carry it as aud)
+    entra_ui_client_id: str = ""  # UI app registration (confidential web client)
+    entra_ui_client_secret: SecretStr | None = None
+    entra_ui_redirect_uri: str = "http://localhost:8501"
+    entra_authority_host: str = "https://login.microsoftonline.com"
+
+    # Stretch S.4: graph store. networkx = built from SQL per request (D7); neo4j = read from a Neo4j
+    # database loaded with `fincrime neo4j-load` (docker compose --profile neo4j).
+    graph_backend: Literal["networkx", "neo4j"] = "networkx"
+    neo4j_uri: str = "bolt://localhost:7687"
+    neo4j_user: str = "neo4j"
+    neo4j_password: SecretStr | None = None
+    neo4j_database: str = "neo4j"
+
     # Day 8: tracing (D23). Langfuse is on only when both keys are set; it exports OpenTelemetry spans.
     langfuse_public_key: SecretStr | None = None
     langfuse_secret_key: SecretStr | None = None
@@ -95,8 +114,21 @@ class Settings(BaseSettings):
 
     @property
     def auth_issuer(self) -> str:
-        # Same shape as an Entra ID v2.0 issuer, with a local tenant id.
-        return f"https://login.microsoftonline.com/{self.auth_tenant_id}/v2.0"
+        # Same shape as an Entra ID v2.0 issuer, with a local tenant id (the real tenant in entra mode).
+        return f"{self.entra_authority_host}/{self.auth_tenant_id}/v2.0"
+
+    @property
+    def entra_jwks_url(self) -> str:
+        return f"{self.entra_authority_host}/{self.auth_tenant_id}/discovery/v2.0/keys"
+
+    @property
+    def entra_api_scopes(self) -> list[str]:
+        """Delegated scopes the UI asks for: the API's Cases.Read and Cases.Create."""
+        return [f"{self.auth_audience}/{s}" for s in ("Cases.Read", "Cases.Create")]
+
+    @property
+    def dev_login_enabled(self) -> bool:
+        return self.auth_dev_login and self.auth_mode == "local"
 
     def data_dir(self, size: str | None = None) -> Path:
         return PROJECT_ROOT / "data" / "generated" / (size or self.data_size)

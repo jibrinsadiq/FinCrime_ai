@@ -2,7 +2,7 @@
 
 Enterprise multi-agent financial crime investigation platform: specialist AI agents gather and analyse evidence for AML alerts, an explainable XGBoost model scores risk, a hybrid RAG layer grounds findings in regulation and policy with citations, and a human analyst makes the final decision.
 
-**Status:** all 8 days built. Results against the success criteria: [docs/17_final_results.md](docs/17_final_results.md); demo: [docs/16_demo_script.md](docs/16_demo_script.md). Final presentation: [docs/FinCrime_AI_final_deck.pptx](docs/FinCrime_AI_final_deck.pptx). UK SAR export (stretch S.5): `uv run fincrime report CASE-00001 --format nca`.
+**Status:** all 8 days built. Results against the success criteria: [docs/17_final_results.md](docs/17_final_results.md); demo: [docs/16_demo_script.md](docs/16_demo_script.md). Final presentation: [docs/FinCrime_AI_final_deck.pptx](docs/FinCrime_AI_final_deck.pptx). Stretch goals: UK SAR export (`fincrime report CASE-00001 --format nca`), Azure deploy kit ([docs/18](docs/18_azure_deployment.md)), Entra ID sign-in ([docs/19](docs/19_entra_id_setup.md)), Neo4j graph store (`fincrime neo4j-load`).
 
 **Build plan:** 8 days. Tasks are ticked in [CHECKLIST.md](CHECKLIST.md); the daily summary lives in [PROGRESS.md](PROGRESS.md) and is generated with `python tools/status.py --write` (or the Excel version, `tools/status_template.xlsx`).
 
@@ -124,6 +124,8 @@ Dockerfile             api and ui images;  docker-compose.yml  local stack (+ La
 | 15 | Eval report (`docs/15_eval_report.md`) | Latest published `fincrime eval` report (created by `--publish`) |
 | 16 | [Demo script](docs/16_demo_script.md) | Four golden cases end to end in the UI |
 | 17 | [Final results](docs/17_final_results.md) | Results against the success criteria, open items |
+| 18 | [Azure deployment kit](docs/18_azure_deployment.md) | Bicep, deploy scripts and workflow (stretch S.2, S.3) |
+| 19 | [Entra ID setup](docs/19_entra_id_setup.md) | App registrations and real sign-in (stretch S.1) |
 
 ## High-level architecture
 ```

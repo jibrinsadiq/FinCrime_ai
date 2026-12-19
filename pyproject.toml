@@ -28,6 +28,7 @@ dependencies = [
     "fpdf2>=2.8",
     "httpx>=0.27",  # Day 7: the eval harness calls the API in-process (FastAPI TestClient)
     "langfuse>=5.3",  # Day 8: tracing (OpenTelemetry-based), off unless LANGFUSE_* keys are set
+    "neo4j>=5.26",  # stretch S.4: optional graph store (GRAPH_BACKEND=neo4j)
 ]
 
 [project.scripts]
@@ -41,6 +42,7 @@ ui = [  # Day 8: Streamlit analyst UI. The UI image installs only this group (it
     "pydantic-settings>=2.3",
     "networkx>=3.6.1",
     "pandas>=2.2",
+    "msal>=1.31",  # stretch S.1: Entra ID sign-in (AUTH_MODE=entra)
 ]
 dev = [
     "pytest>=8.2",

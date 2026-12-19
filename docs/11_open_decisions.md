@@ -26,21 +26,21 @@ Decisions closed on Day 1 (2026-12-11). Jibrin accepted the recommended option f
 | D21 | Third live eval: evidence coverage 0.866 | ⭐ A: evidence cap 25 → 40; prompts v1.4 list each pattern transaction by id with per-typology rules (mule inbound side, every hop, no totals); the other leg of an internal transfer between case accounts linked automatically. B: change the golden labels to require fewer ids (e.g. one leg per transfer) | A built 2026-12-18 | Built, awaiting a live re-run |
 | D22 | Quick re-run: completion 0.942 from schema-limit failures | ⭐ A: trim over-long summaries (at a sentence end, marked) and evidence lists instead of rejecting; Compliance cites ≤ 30 own items; investigator graph tool first; valid id forms in every prompt and in the validator error; LLM timeout 60 s. B: raise the limits only | A built 2026-12-18 | Built; high-risk closures stay held for a human by design |
 | D23 | Day 8 UI, containers, observability, CI | ⭐ Streamlit calls the API over HTTP with the user's token (same RBAC, masking, audit); dev-only `POST /auth/dev-token` + `GET /auth/dev-users` behind `AUTH_DEV_LOGIN` (mock Entra picker, private key stays in the API); new endpoints `GET /cases`, `/cases/{id}/graph`, `/cases/{id}/audit`, `/audit`, `/audit/verify`, `POST/GET /cases/{id}/feedback`, `GET /metrics/summary`; Plotly for SHAP, network and dashboard; Langfuse SDK (OpenTelemetry) tracing, on only with keys, PII-masked, self-hosted Langfuse as an optional compose profile; Metrics page from our own data instead of Prometheus/Grafana; one multi-stage Dockerfile (`api`, `ui` targets, non-root) + `seed` job; GitHub Actions: ruff, mypy ratchet, pytest, gitleaks, mock eval gate on PRs + nightly, Trivy, GHCR push on main | Recommended options built 2026-12-18 | Built, awaiting Jibrin's confirmation |
-| D24 | Stretch goals | ⭐ S.5 UK NCA SAR Portal mapping with UKFIU glossary codes and on-demand DAML (B goAML XML, C FinCEN SAR); ⭐ S.6 deck generated with native shapes (B images on slides); ⭐ S.3+S.2 Bicep + Container Apps kit, deploy left to whoever has a subscription; ⭐ S.1 `AUTH_MODE=entra` + MSAL with a guide; ⭐ S.4 Neo4j behind the graph interface | Jibrin, 2026-12-19: final deck first; Azure/Entra as ready-to-use details, not deployed | In progress |
+| D24 | Stretch goals | ⭐ S.5 UK NCA SAR Portal mapping with UKFIU glossary codes and on-demand DAML (B goAML XML, C FinCEN SAR); ⭐ S.6 deck generated with native shapes (B images on slides); ⭐ S.3+S.2 Bicep + Container Apps kit, deploy left to whoever has a subscription; ⭐ S.1 `AUTH_MODE=entra` + MSAL with a guide; ⭐ S.4 Neo4j behind the graph interface | Jibrin, 2026-12-19: final deck first; Azure/Entra as ready-to-use details, not deployed | Built 2026-12-19; Azure kit not deployed by choice |
 | D12 | Day 2 data schema | **Frozen** as in `12_data_schema.md` | Agents, RAG and model all build on it | Closed |
 
 ## Designed-for vs mocked in the local build
 | Enterprise component | Local build |
 |---|---|
-| Microsoft Entra ID / MSAL | Mocked: local token issuer with Entra-shaped claims (D11) |
+| Microsoft Entra ID / MSAL | Mocked by default (D11); real Entra + MSAL with `AUTH_MODE=entra` (S.1, docs/19) |
 | JWT validation | Implemented (local JWKS) |
 | RBAC / ABAC | Implemented |
 | Managed identity / service principal | Mocked interface (`.env` creds) |
 | Databricks Unity Catalog | Mocked: row filters + column masks in the data-access layer over SQLite |
 | ACL retrieval filtering | Implemented (Qdrant payload filter + same rules on the BM25 side, checked to agree) |
 | Agent tool allowlists | Implemented |
-| Azure Key Vault | Mocked: secrets interface over `.env` |
-| Private endpoints / VNet | Designed only (docs + IaC sketch); private docker network locally |
+| Azure Key Vault | Mocked locally (`.env`); Key Vault references in the Azure kit (S.3) |
+| Private endpoints / VNet | Bicep in `infra/` (S.3, docs/18), not deployed; private docker network locally |
 | Audit logging | Implemented |
 
 ## Local tech stack
