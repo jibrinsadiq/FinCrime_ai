@@ -15,7 +15,7 @@ uv run fincrime search "query" [--user USR-001] [--types policy,regulation] [--m
 uv run fincrime eval-retrieval [--k 5]                       Day 5: retrieval metrics + ACL leak check
 uv run fincrime train-risk [--quick] [--no-card]             Day 6: train the XGBoost risk model + model card
 uv run fincrime risk CASE-00001 [--user USR-004]             Day 6: risk score with SHAP explanation
-uv run fincrime report CASE-00001 [--format md,pdf,nca] [--out reports/]   Day 6: SAR-style case report (nca: UK SAR fields)
+uv run fincrime report CASE-00001 [--format md,pdf,nca] [--out reports/]   Day 6 SAR report (+ S.5 UK)
 uv run fincrime eval [--mode mock|live] [--publish]          Day 7: evaluation harness with thresholds
 """
 

@@ -303,8 +303,8 @@ def to_markdown(n: NcaSar) -> str:
         "",
         f"# UK SAR (NCA SAR Portal fields) - DRAFT for {n.case_id}",
         "",
-        f"Format {n.format_version} · from report {n.source_report_id} · generated {n.generated_at:%Y-%m-%d %H:%M}"
-        f" UTC for {n.generated_for}",
+        f"Format {n.format_version} · from report {n.source_report_id} · "
+        f"generated {n.generated_at:%Y-%m-%d %H:%M} UTC for {n.generated_for}",
         "",
         "## 1. Reporter",
         f"- Institution: {n.reporter['institution']}",
