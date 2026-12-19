@@ -2,7 +2,7 @@
 
 Enterprise multi-agent financial crime investigation platform: specialist AI agents gather and analyse evidence for AML alerts, an explainable XGBoost model scores risk, a hybrid RAG layer grounds findings in regulation and policy with citations, and a human analyst makes the final decision.
 
-**Status:** all 8 days built. Results against the success criteria: [docs/17_final_results.md](docs/17_final_results.md); demo: [docs/16_demo_script.md](docs/16_demo_script.md).
+**Status:** all 8 days built. Results against the success criteria: [docs/17_final_results.md](docs/17_final_results.md); demo: [docs/16_demo_script.md](docs/16_demo_script.md). Final presentation: [docs/FinCrime_AI_final_deck.pptx](docs/FinCrime_AI_final_deck.pptx). UK SAR export (stretch S.5): `uv run fincrime report CASE-00001 --format nca`.
 
 **Build plan:** 8 days. Tasks are ticked in [CHECKLIST.md](CHECKLIST.md); the daily summary lives in [PROGRESS.md](PROGRESS.md) and is generated with `python tools/status.py --write` (or the Excel version, `tools/status_template.xlsx`).
 

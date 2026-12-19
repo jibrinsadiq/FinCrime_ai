@@ -214,8 +214,10 @@ Format rules (the script relies on them): days are `## Day N: Title`, task group
 - [ ] S.2 Deploy to Azure Container Apps
 - [ ] S.3 Bicep/Terraform IaC for Key Vault, VNet, private endpoints
 - [ ] S.4 Neo4j graph store
-- [ ] S.5 Map report to a jurisdiction SAR/STR format
-- [ ] S.6 Architecture diagrams in PowerPoint
+- [x] S.5 Map report to a jurisdiction SAR/STR format
+  > note: UK NCA SAR Portal fields + UKFIU glossary codes + DAML (`fincrime report --format nca`, `?format=nca-json|nca-md`)
+- [x] S.6 Architecture diagrams in PowerPoint
+  > note: final deck docs/FinCrime_AI_final_deck.pptx (21 slides, business case to results), built by tools/deck/build_deck.js
 
 ---
 
@@ -253,3 +255,5 @@ The summary ends with this file map. Add a row whenever a new important file or 
 | Dockerfile · docker-compose.yml | Day 8 images (api, ui) and local stack (+ Langfuse profile) |
 | .github/workflows/ci.yml | Day 8 CI/CD: lint, types, tests, secret scan, eval gate, image scan and push |
 | docs/16_demo_script.md · docs/17_final_results.md | Day 8 demo script and results vs success criteria |
+| src/fincrime/reports/nca.py | Stretch S.5 UK NCA SAR mapping (glossary codes, DAML) |
+| docs/FinCrime_AI_final_deck.pptx · tools/deck/ | Stretch S.6 final PowerPoint deck and its generator |
