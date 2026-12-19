@@ -17,9 +17,10 @@ param openAiApiKey string
 param uiClientSecret string
 
 var suffix = uniqueString(resourceGroup().id)
+// Built-in Azure role definition ids (public, the same in every tenant; not secrets).
 var roles = {
-  acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d'
-  keyVaultSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6'
+  acrPull: '7f951dda-4ed3-4680-a7ca-43fe172d538d' // gitleaks:allow
+  keyVaultSecretsUser: '4633458b-17de-408a-b874-0445c86b69e6' // gitleaks:allow
 }
 
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
